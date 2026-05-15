@@ -49,7 +49,13 @@ Some models are too large for GitHub and must be downloaded manually:
    - **Download Link:** [Hugging Face - TheBloke/Mistral-7B-Instruct-v0.2-GGUF](https://huggingface.co/TheBloke/Mistral-7B-Instruct-v0.2-GGUF/blob/main/mistral-7b-instruct-v0.2.Q4_K_M.gguf)
    - **Placement:** Save this file in the `backend/models/` folder.
 
-*Note: The **YOLO Weights** (`construction_safety.pt`) are already included in the `backend/` folder of this repository.*
+*Note: The **YOLO Weights** (`construction_safety.pt` and `yolov8m.pt`) and local **Environment Files** (.env) have been included in the repository for team collaboration.*
+
+### Team Setup (Internal)
+Since this is a **Private Repository** for the team, extra care has been taken to include necessary configuration:
+1. **Clone the Repo:** `git clone https://github.com/Sumit-ai-dev/infra-ai-governance-mvp.git`
+2. **Setup External Modules:** Run `./setup_external.sh` to automatically clone the 1GB of required external libraries and modules.
+3. **Download LLM:** Download the Mistral model from the link above and place it in `backend/models/`.
 
 ### Laptop Compatibility
 Running these models locally is resource-intensive.
