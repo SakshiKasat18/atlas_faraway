@@ -12,9 +12,9 @@ To build safer, better, and more accountable infrastructure by eliminating manua
 The system uses a multi-model approach where each AI component has a specific job.
 
 ### 1. The Eyes: YOLOv8 (Vision)
-- **Model:** `construction_safety.pt`
-- **Role:** Real-time object detection. It identifies helmets, safety vests, and personnel on site.
-- **How it works:** It processes site images or video frames and provides bounding boxes. This data is the primary evidence for safety violations.
+- **Model:** `construction_safety.pt` (Specialized Weights)
+- **Role:** Real-time object detection. It is a custom-trained YOLOv8 model fine-tuned specifically to identify helmets (hard hats), safety vests, and personnel on construction sites.
+- **How it works:** It processes site images or video frames and provides bounding boxes. This data serves as the primary evidence for safety violations and PPE compliance.
 
 ### 2. The Brain: Mistral 7B (Reasoning)
 - **Model:** `mistral-7b-instruct-v0.2.Q4_K_M.gguf`
