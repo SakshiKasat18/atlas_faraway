@@ -1,49 +1,66 @@
-# Infra AI Governance MVP
+# Integrated Construction Project Monitoring System
 
-This project is an AI-powered system designed to automate safety monitoring and compliance for large-scale infrastructure and construction projects. The goal is to move away from manual inspections and use AI to provide real-time oversight and accountability.
+This platform is a unified digital ecosystem designed for transparent, accountable, and safe construction project delivery. It combines Daily Progress Report (DPR) verification, Contractor Performance Tracking, and Real-Time Safety Monitoring into a single accountability loop.
 
-### The Problem
-Construction sites are dangerous and difficult to monitor. Safety violations often go unnoticed, and documentation (like progress reports) can be faked or inaccurate. This project uses multiple AI models to verify what is actually happening on the ground.
+## Project Vision
+To build safer, better, and more accountable infrastructure by eliminating manual errors, data manipulation, and safety negligence through AI-driven oversight.
 
-### How it Works
-The system is divided into three main parts: Site Monitoring, Document Validation, and Forensic Verification.
+---
 
-#### 1. Site Monitoring (Vision)
-- **Model:** YOLOv8 (Trained on construction safety datasets).
-- **Role:** It scans images or video feeds from the site to detect if workers are wearing proper PPE (helmets, vests) and if there are people in restricted areas.
-- **Output:** It generates a visual report with bounding boxes showing exactly where violations are occurring.
+## Core Pillars
 
-#### 2. The Decision Maker (LLM)
-- **Model:** Mistral 7B (Instruct v0.2, 4-bit quantized).
-- **Role:** This is the "brain" of the project. It takes the raw data from the vision model and the document scanner. It then decides if a safety notice needs to be issued or if a report is non-compliant.
-- **Output:** It writes professional compliance notices and summarizes site safety status.
+### 1. DPR Verification (Under Development)
+This system validates Daily Progress Reports with geo-tagged evidence. It ensures that what is reported on paper matches the actual work completed on-site.
+- **Status:** Basic OCR and PDF extraction are implemented.
+- **Workflow:** Supervisor uploads report -> Automatic validation check -> Real-time dashboard update.
 
-#### 3. Satellite Monitoring (Ghost Projects)
-- **Concept:** Uses mock multi-spectral/SAR satellite data (in `satellite.py`).
-- **Role:** It compares "Paper Progress" (what the contractor reports) against "Satellite Reality" (what is actually visible from space). 
-- **Goal:** To detect "Ghost Projects"—work that has been billed and reported as complete but hasn't actually started on the ground.
+### 2. Safety Violation Monitoring (Active MVP)
+Protecting worker lives through real-time detection and instant alerts. This is the "Soul Layer" of the project.
+- **Status:** Functional. Uses YOLOv8 for PPE detection and Mistral 7B to generate compliance notices.
+- **Scope:** Detects missing helmets/vests and hazardous site conditions.
 
-#### 4. Document Validation (OCR)
-- **Tech:** Tesseract OCR and PDF processing.
-- **Role:** It reads Daily Progress Reports (DPR) and Schedule of Rates (SOR) documents to extract data and compare it against project requirements.
+### 3. Contractor Report Card (Coming Soon)
+A performance-based evaluation framework that rates contractors across quality, timeline, financial compliance, and safety records.
+- **Status:** Conceptual. Scores will eventually feed directly into future tender eligibility to reward excellence and hold underperformers accountable.
 
-#### 5. Forensic Check (TruthLens)
-- **Method:** Error Level Analysis (ELA).
-- **Role:** It checks if images submitted from the site have been digitally altered or photoshopped. This ensures that the evidence being provided is real.
+### 4. Satellite Ghost Project Detection (Active MVP)
+Detecting projects that exist only on paper by comparing contractor reports against satellite reality.
+- **Status:** Functional with mock satellite data.
 
-### Setup and Testing
-Currently, the project is in an early MVP phase. It is not fully plug-and-play yet. To test the core logic, you need to download the large model files locally as they are excluded from the repository.
+---
 
-#### Models to Download:
-1. **Mistral 7B:** `mistral-7b-instruct-v0.2.Q4_K_M.gguf` (approx 4.3GB). Place this in `backend/models/`.
-2. **YOLO Weights:** `construction_safety.pt` and `yolov8m.pt`. Place these in the `backend/` directory.
+## How It Works (The Closed-Loop Ecosystem)
 
-#### System Requirements:
-- **RAM:** Minimum 16GB.
-- **Storage:** At least 10GB for models and dependencies.
-- **Processor:** M1/M2/M3 Mac or a laptop with a decent GPU is recommended to run Mistral and YOLO simultaneously.
+The three features work together to ensure no data is siloed:
+- **DPR → Report Card:** Quality and timeline metrics are auto-calculated from daily reports.
+- **Safety → Report Card:** Violations instantly impact contractor ratings and future eligibility.
+- **DPR + Safety:** Daily safety compliance is embedded within every DPR submission.
 
-### Current Status
-The project is in its early stages. We are focusing on improving model accuracy and refining the integration between the vision and language modules. 
+---
 
-The idea is flexible. We are open to new features, better training data, and any changes that make the governance process more robust. If you have an idea for a feature or a better model, feel free to modify the code and test it out.
+## Implementation Roadmap
+
+- **Phase 1 (Months 1-3):** Pilot across 5 active projects to refine vision and OCR accuracy.
+- **Phase 2 (Months 4-6):** State-wide rollout with government integration.
+- **Phase 3 (Months 7-12):** National expansion and standardized reporting.
+
+---
+
+## Technical Setup & Requirements
+
+To test the current AI modules, you must download the large model files locally as they are not stored in the repository.
+
+### Models to Download:
+1. **Mistral 7B:** `mistral-7b-instruct-v0.2.Q4_K_M.gguf` (4.3GB). Place in `backend/models/`.
+2. **YOLO Weights:** `construction_safety.pt`. Place in `backend/`.
+
+### System Requirements:
+- **RAM:** 16GB minimum.
+- **Hardware:** M-series Mac or equivalent laptop with GPU support is highly recommended for running Mistral and YOLO together.
+
+---
+
+## Current Status & Contribution
+This project is in its early phase. The core AI logic for safety and satellite detection is working, but the integration into a full government portal is ongoing. 
+
+We are open to new features, better training datasets, and architectural improvements. The goal is to create an immutable audit trail that government authorities can review in real time.
