@@ -76,30 +76,4 @@ Running these models locally is resource-intensive.
 ## Current Status
 This is a hackathon project in its early stages. We are actively looking for new ideas, better training data, and features that can make construction governance more robust. If you have suggestions or want to contribute to the model training, feel free to reach out.
 
----
-
-## Contribution Workflow
-
-To keep the `main` branch safe and stable, please follow these steps when contributing:
-
-### 1. Create a Branch
-Do not work directly on the `main` branch. Create a new branch for every feature or fix:
-`git checkout -b feature/your-feature-name`
-
-### 2. Make Your Changes
-- Commit your changes with clear messages:
-  `git commit -m "Add safety violation alerts to backend"`
-- Push your branch to GitHub:
-  `git push origin feature/your-feature-name`
-
-### 3. Open a Pull Request (PR)
-- Go to the GitHub repository and click on **Pull Requests**.
-- Click **New Pull Request** and select your branch.
-- Describe what you have changed and link any relevant issues.
-- Wait for a team review before merging into `main`.
-
-### 4. Code Standards
-- Ensure your code is tested locally (if your hardware supports it).
-- Do not push large model files or sensitive credentials to the repository.
-
 "Let's build safer, better, and accountable infrastructure together."
