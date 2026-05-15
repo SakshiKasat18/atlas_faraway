@@ -7,60 +7,62 @@ To build safer, better, and more accountable infrastructure by eliminating manua
 
 ---
 
+## AI Model Architecture & Roles
+
+The system uses a multi-model approach where each AI component has a specific job.
+
+### 1. The Eyes: YOLOv8 (Vision)
+- **Model:** `construction_safety.pt`
+- **Role:** Real-time object detection. It identifies helmets, safety vests, and personnel on site.
+- **How it works:** It processes site images or video frames and provides bounding boxes. This data is the primary evidence for safety violations.
+
+### 2. The Brain: Mistral 7B (Reasoning)
+- **Model:** `mistral-7b-instruct-v0.2.Q4_K_M.gguf`
+- **Role:** Decision making and compliance reporting.
+- **How it works:** It takes the output from the Vision and OCR models. It analyzes the severity of a violation and automatically writes professional compliance notices or safety warnings for the authorities.
+
+### 3. The Reader: Tesseract OCR (Document Analysis)
+- **Engine:** Tesseract
+- **Role:** Data extraction from physical and digital reports.
+- **How it works:** It reads Daily Progress Reports (DPR) and Schedule of Rates (SOR). It extracts completion percentages and resource logs to verify if the reported progress matches reality.
+
+### 4. The Truth Verifier: ELA (Forensics)
+- **Method:** Error Level Analysis
+- **Role:** Image integrity verification.
+- **How it works:** It scans uploaded site photos for digital manipulation or photoshopping. This prevents contractors from submitting fake evidence of work completion.
+
+### 5. The Auditor: Satellite Analysis (Mock)
+- **Role:** Large-scale project verification.
+- **How it works:** It compares contractor-reported progress against multi-spectral satellite imagery to detect "Ghost Projects" (projects that exist only on paper).
+
+---
+
+## Testing & Setup
+
+The project is in an early MVP phase. It is not a finished product yet. We are currently focusing on improving model accuracy and training. The idea is flexible and open to new features or changes in architecture.
+
+### Models to Download
+Because these files are large, they are not included in the repo. You must download them to test the system:
+1. **Mistral 7B:** Download `mistral-7b-instruct-v0.2.Q4_K_M.gguf` (approx 4.3GB) and place it in `backend/models/`.
+2. **YOLO Weights:** Download `construction_safety.pt` and place it in the `backend/` directory.
+
+### Laptop Compatibility
+Running these models locally is resource-intensive.
+- **RAM:** 16GB minimum (required to run Mistral and YOLO at the same time).
+- **Processor:** M-series Mac (M1/M2/M3) or a laptop with a dedicated GPU is highly recommended.
+- **Storage:** Ensure at least 10GB of free space for models and environment dependencies.
+
+---
+
 ## Core Pillars
 
-### 1. DPR Verification (Under Development)
-This system validates Daily Progress Reports with geo-tagged evidence. It ensures that what is reported on paper matches the actual work completed on-site.
-- **Status:** Basic OCR and PDF extraction are implemented.
-- **Workflow:** Supervisor uploads report -> Automatic validation check -> Real-time dashboard update.
-
-### 2. Safety Violation Monitoring (Active MVP)
-Protecting worker lives through real-time detection and instant alerts. This is the "Soul Layer" of the project.
-- **Status:** Functional. Uses YOLOv8 for PPE detection and Mistral 7B to generate compliance notices.
-- **Scope:** Detects missing helmets/vests and hazardous site conditions.
-
-### 3. Contractor Report Card (Coming Soon)
-A performance-based evaluation framework that rates contractors across quality, timeline, financial compliance, and safety records.
-- **Status:** Conceptual. Scores will eventually feed directly into future tender eligibility to reward excellence and hold underperformers accountable.
-
-### 4. Satellite Ghost Project Detection (Active MVP)
-Detecting projects that exist only on paper by comparing contractor reports against satellite reality.
-- **Status:** Functional with mock satellite data.
+- **DPR Verification:** Automating the check between reported progress and site reality.
+- **Safety Monitoring:** Real-time PPE detection to protect worker lives.
+- **Contractor Report Card:** A performance-based evaluation that impacts future tender eligibility.
 
 ---
 
-## How It Works (The Closed-Loop Ecosystem)
+## Current Status
+This is a hackathon project in its early stages. We are actively looking for new ideas, better training data, and features that can make construction governance more robust. If you have suggestions or want to contribute to the model training, feel free to reach out.
 
-The three features work together to ensure no data is siloed:
-- **DPR → Report Card:** Quality and timeline metrics are auto-calculated from daily reports.
-- **Safety → Report Card:** Violations instantly impact contractor ratings and future eligibility.
-- **DPR + Safety:** Daily safety compliance is embedded within every DPR submission.
-
----
-
-## Implementation Roadmap
-
-- **Phase 1 (Months 1-3):** Pilot across 5 active projects to refine vision and OCR accuracy.
-- **Phase 2 (Months 4-6):** State-wide rollout with government integration.
-- **Phase 3 (Months 7-12):** National expansion and standardized reporting.
-
----
-
-## Technical Setup & Requirements
-
-To test the current AI modules, you must download the large model files locally as they are not stored in the repository.
-
-### Models to Download:
-1. **Mistral 7B:** `mistral-7b-instruct-v0.2.Q4_K_M.gguf` (4.3GB). Place in `backend/models/`.
-2. **YOLO Weights:** `construction_safety.pt`. Place in `backend/`.
-
-### System Requirements:
-- **RAM:** 16GB minimum.
-- **Hardware:** M-series Mac or equivalent laptop with GPU support is highly recommended for running Mistral and YOLO together.
-
----
-
-## Current Status & Contribution
-This project is in its early phase. The core AI logic for safety and satellite detection is working, but the integration into a full government portal is ongoing. 
-
-We are open to new features, better training datasets, and architectural improvements. The goal is to create an immutable audit trail that government authorities can review in real time.
+"Let's build safer, better, and accountable infrastructure together."
