@@ -1,0 +1,33 @@
+# Node.js
+node_modules/
+dist/
+build/
+.next/
+out/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+env/
+.env
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Large models and environments
+backend/models/
+backend/venv/
+external_modules/
+*.pt
+
+# Build artifacts
+*.jpg
+*.pdf
+!backend/samples/*.jpg
+!backend/samples/*.pdf
+test_output.jpg
+temp_ela.jpg
