@@ -24,6 +24,11 @@ backend/venv/
 external_modules/
 *.pt
 !backend/construction_safety.pt
+!backend/yolov8m.pt
+
+# Allow environment files for team collaboration
+!.env
+!**/.env
 
 # Build artifacts
 *.jpg
