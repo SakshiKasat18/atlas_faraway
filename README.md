@@ -44,9 +44,12 @@ The project is in an early MVP phase. It is not a finished product yet. We are c
 
 ### Models to Download
 Some models are too large for GitHub and must be downloaded manually:
-1. **Mistral 7B:** Download `mistral-7b-instruct-v0.2.Q4_K_M.gguf` (approx 4.3GB) and place it in `backend/models/`.
+1. **Mistral 7B (Brain):** 
+   - **File:** `mistral-7b-instruct-v0.2.Q4_K_M.gguf` (approx 4.3GB)
+   - **Download Link:** [Hugging Face - TheBloke/Mistral-7B-Instruct-v0.2-GGUF](https://huggingface.co/TheBloke/Mistral-7B-Instruct-v0.2-GGUF/blob/main/mistral-7b-instruct-v0.2.Q4_K_M.gguf)
+   - **Placement:** Save this file in the `backend/models/` folder.
 
-*Note: The **YOLO Weights** (`construction_safety.pt`) are small enough and are already included in the `backend/` folder of this repository.*
+*Note: The **YOLO Weights** (`construction_safety.pt`) are already included in the `backend/` folder of this repository.*
 
 ### Laptop Compatibility
 Running these models locally is resource-intensive.
