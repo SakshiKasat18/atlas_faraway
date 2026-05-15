@@ -32,8 +32,9 @@ The system uses a multi-model approach where each AI component has a specific jo
 - **How it works:** It scans uploaded site photos for digital manipulation or photoshopping. This prevents contractors from submitting fake evidence of work completion.
 
 ### 5. The Auditor: Satellite Analysis (Mock)
-- **Role:** Large-scale project verification.
-- **How it works:** It compares contractor-reported progress against multi-spectral satellite imagery to detect "Ghost Projects" (projects that exist only on paper).
+- **Role:** Large-scale project verification and anti-corruption.
+- **How it works:** It compares "Paper Progress" (what the contractor reports in the DPR) against "Satellite Reality" (what is actually visible from space using multi-spectral or SAR imaging).
+- **Goal:** To detect "Ghost Projects"—work that has been billed and reported as complete but hasn't actually started on the ground. This ensures that government funds are only spent on physical progress.
 
 ---
 
