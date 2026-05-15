@@ -18,11 +18,16 @@ The system is divided into three main parts: Site Monitoring, Document Validatio
 - **Role:** This is the "brain" of the project. It takes the raw data from the vision model and the document scanner. It then decides if a safety notice needs to be issued or if a report is non-compliant.
 - **Output:** It writes professional compliance notices and summarizes site safety status.
 
-#### 3. Document Validation (OCR)
+#### 3. Satellite Monitoring (Ghost Projects)
+- **Concept:** Uses mock multi-spectral/SAR satellite data (in `satellite.py`).
+- **Role:** It compares "Paper Progress" (what the contractor reports) against "Satellite Reality" (what is actually visible from space). 
+- **Goal:** To detect "Ghost Projects"—work that has been billed and reported as complete but hasn't actually started on the ground.
+
+#### 4. Document Validation (OCR)
 - **Tech:** Tesseract OCR and PDF processing.
 - **Role:** It reads Daily Progress Reports (DPR) and Schedule of Rates (SOR) documents to extract data and compare it against project requirements.
 
-#### 4. Forensic Check (TruthLens)
+#### 5. Forensic Check (TruthLens)
 - **Method:** Error Level Analysis (ELA).
 - **Role:** It checks if images submitted from the site have been digitally altered or photoshopped. This ensures that the evidence being provided is real.
 
