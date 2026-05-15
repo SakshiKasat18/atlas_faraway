@@ -23,6 +23,7 @@ backend/models/
 backend/venv/
 external_modules/
 *.pt
+!backend/construction_safety.pt
 
 # Build artifacts
 *.jpg

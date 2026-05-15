@@ -43,9 +43,10 @@ The system uses a multi-model approach where each AI component has a specific jo
 The project is in an early MVP phase. It is not a finished product yet. We are currently focusing on improving model accuracy and training. The idea is flexible and open to new features or changes in architecture.
 
 ### Models to Download
-Because these files are large, they are not included in the repo. You must download them to test the system:
+Some models are too large for GitHub and must be downloaded manually:
 1. **Mistral 7B:** Download `mistral-7b-instruct-v0.2.Q4_K_M.gguf` (approx 4.3GB) and place it in `backend/models/`.
-2. **YOLO Weights:** Download `construction_safety.pt` and place it in the `backend/` directory.
+
+*Note: The **YOLO Weights** (`construction_safety.pt`) are small enough and are already included in the `backend/` folder of this repository.*
 
 ### Laptop Compatibility
 Running these models locally is resource-intensive.
