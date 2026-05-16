@@ -58,7 +58,7 @@ Some models are too large for GitHub and must be downloaded manually:
    - **Download Link:** [Hugging Face - TheBloke/Mistral-7B-Instruct-v0.2-GGUF](https://huggingface.co/TheBloke/Mistral-7B-Instruct-v0.2-GGUF/blob/main/mistral-7b-instruct-v0.2.Q4_K_M.gguf)
    - **Placement:** Save this file in the `backend/models/` folder.
 
-*Note: The **YOLO Weights** (`construction_safety.pt` and `yolov8m.pt`) and local **Environment Files** (.env) have been included in the repository for team collaboration.*
+*Note: The **YOLO Weights** (`construction_safety.pt`, `yolov8m.pt`, and `yolov8n.pt`) and local **Environment Files** (.env) have been included in the repository for team collaboration.*
 
 ### Team Setup (Internal)
 1. **Clone the Repo:** `git clone https://github.com/Sumit-ai-dev/infra-ai-governance-mvp.git`
@@ -93,5 +93,7 @@ Some models are too large for GitHub and must be downloaded manually:
 
 ## Current Status
 This is a hackathon project in its early phase. The core AI logic for safety, satellite detection, and document extraction is live. We are now focusing on refining the "Contractor Report Card" logic to automate tender eligibility based on these real-time signals.
+
+**Full Project History**: See [CHANGELOG.md](CHANGELOG.md) for detailed updates and milestones.
 
 "Let's build safer, better, and accountable infrastructure together."
