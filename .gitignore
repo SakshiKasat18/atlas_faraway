@@ -25,6 +25,9 @@ external_modules/
 *.pt
 !backend/construction_safety.pt
 !backend/yolov8m.pt
+!yolov8n.pt
+!external_modules/leaflet-dashboard/
+!external_modules/xgboost-survival-embeddings/
 
 # Allow environment files for team collaboration
 !.env
