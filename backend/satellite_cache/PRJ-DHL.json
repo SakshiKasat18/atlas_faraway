@@ -1,0 +1,61 @@
+{
+  "id": "PRJ-DHL",
+  "project": "Dholera Smart City Activation Area",
+  "contractor": "DICDL",
+  "location": [
+    22.247,
+    72.201
+  ],
+  "bbox": [
+    72.18,
+    22.23,
+    72.22,
+    22.26
+  ],
+  "baseline_date": "2021-01-22",
+  "current_date": "2026-05-11",
+  "baseline_scene_id": "S2A_42QZK_20210122_0_L2A",
+  "current_scene_id": "S2B_42QZK_20260511_0_L2A",
+  "baseline_cloud_cover": 0.198622,
+  "current_cloud_cover": 1.739802,
+  "landcover_baseline_pct": {
+    "water": 1.07,
+    "vegetation": 11.56,
+    "bare_soil": 9.55,
+    "built_up": 75.63,
+    "other": 2.19
+  },
+  "landcover_current_pct": {
+    "water": 5.82,
+    "vegetation": 1.33,
+    "bare_soil": 4.67,
+    "built_up": 86.92,
+    "other": 1.26
+  },
+  "transitions_px": {
+    "vegetation_to_built_up": 12585,
+    "vegetation_to_bare_soil": 1723,
+    "bare_soil_to_built_up": 11390,
+    "built_up_to_vegetation": 327,
+    "total_aoi_px": 142879
+  },
+  "construction_activity_pct": 17.99,
+  "satellite_actual_pct": 34.77,
+  "reported_progress_pct": null,
+  "discrepancy_pct": null,
+  "status": "AWAITING_DPR",
+  "dpr_record": null,
+  "ml_change_detection": null,
+  "confidence": 0.99,
+  "evidence": "Sentinel-2 multi-index classification: 23975 px built-up emergence, 1723 px vegetation cleared, 327 px reverted, between 2021-01-22 and 2026-05-11.",
+  "images": {
+    "ndvi_baseline": "/static/sat/PRJ-DHL_ndvi_baseline.png",
+    "ndvi_current": "/static/sat/PRJ-DHL_ndvi_current.png",
+    "landcover_baseline": "/static/sat/PRJ-DHL_landcover_baseline.png",
+    "landcover_current": "/static/sat/PRJ-DHL_landcover_current.png",
+    "transitions": "/static/sat/PRJ-DHL_transitions.png"
+  },
+  "data_source": "Sentinel-2 L2A via element84 earth-search STAC",
+  "method": "Multi-index land-cover classification (NDVI/NDBI/NDWI/BSI) + bi-temporal transition analysis",
+  "scanned_at": "2026-05-16T06:55:57.983644+00:00"
+}

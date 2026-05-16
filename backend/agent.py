@@ -1,51 +1,66 @@
-from llama_cpp import Llama
 import os
+from pathlib import Path
 
-# Path to the model we are downloading
-MODEL_PATH = "backend/models/mistral-7b-instruct-v0.2.Q4_K_M.gguf"
+from llama_cpp import Llama
+
+MODEL_PATH = str(Path(__file__).parent / "models" / "mistral-7b-instruct-v0.2.Q4_K_M.gguf")
+
 
 class InfraAgent:
     def __init__(self):
         self.llm = None
         if os.path.exists(MODEL_PATH):
             print(f"Loading Local AI Agent from {MODEL_PATH}...")
-            # Loading with Metal support (n_gpu_layers=-1 for all on GPU)
             self.llm = Llama(
                 model_path=MODEL_PATH,
-                n_gpu_layers=-1, 
+                n_gpu_layers=-1,
                 n_ctx=2048,
-                verbose=False
+                verbose=False,
             )
         else:
-            print("Model file not found. Agent running in 'Simulation Mode'.")
+            print(f"[agent] Mistral model not found at {MODEL_PATH}. LLM-backed notices disabled.")
 
-    def generate_notice(self, violation_type, contractor, site_details, context=""):
+    def is_ready(self):
+        return self.llm is not None
+
+    def generate_notice(self, violation_type, contractor=None, site_details=None, context=""):
         if not self.llm:
-            return f"SIMULATED NOTICE: {contractor} has violated {violation_type} at {site_details}."
+            return {
+                "available": False,
+                "reason": f"Mistral model not loaded ({MODEL_PATH} missing). Notice generation disabled.",
+            }
 
-        prompt = f"""<s>[INST] You are an AI Infrastructure Governance Officer for the Government of India. 
-Generate a formal, authoritative legal notice for a construction violation.
+        attribution_lines = []
+        if contractor:
+            attribution_lines.append(f"CONTRACTOR: {contractor}")
+        if site_details:
+            attribution_lines.append(f"SITE/PROJECT: {site_details}")
+        if not attribution_lines:
+            attribution_lines.append("CONTRACTOR: (unattributed — no project context provided)")
+        attribution = "\n".join(attribution_lines)
+
+        prompt = f"""<s>[INST] You are an AI Infrastructure Governance Officer for the Government of India.
+Generate a formal, authoritative legal notice for the construction violation described below.
+Only use the facts provided — do not fabricate contractor names, site locations, or measurements.
 
 VIOLATION TYPE: {violation_type}
-CONTRACTOR: {contractor}
-SITE/PROJECT: {site_details}
-ADDITIONAL CONTEXT: {context}
+{attribution}
+EVIDENCE / CONTEXT: {context}
 
 Requirements:
-1. Use professional, legalistic language.
-2. Reference standard safety codes (IS:7969 or CPWD guidelines).
-3. Specify that a penalty will be deducted from the next DPR milestone.
-4. Demand immediate corrective action within 24 hours.
+1. Professional, legalistic tone.
+2. Reference IS:7969 / CPWD safety codes where applicable.
+3. State that penalty will be deducted from the next DPR milestone.
+4. Demand corrective action within 24 hours.
+5. If contractor or site is unattributed, address the notice generically and note that attribution is pending.
 
-Format: Formal Letter Header, Body, and Signature. [/INST]"""
+Format: Formal Letter Header, Body, Signature. [/INST]"""
 
-        output = self.llm(
-            prompt,
-            max_tokens=512,
-            stop=["</s>"],
-            echo=False
-        )
-        return output['choices'][0]['text'].strip()
+        output = self.llm(prompt, max_tokens=512, stop=["</s>"], echo=False)
+        return {
+            "available": True,
+            "text": output["choices"][0]["text"].strip(),
+        }
 
-# Initialize singleton
+
 agent = InfraAgent()

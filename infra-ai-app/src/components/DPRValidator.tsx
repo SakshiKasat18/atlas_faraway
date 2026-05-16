@@ -1,144 +1,229 @@
 "use client";
 
-import React, { useState } from "react";
-import { FileText, Search, AlertTriangle, TrendingDown, FileCheck, Loader2 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { useEffect, useState } from "react";
+import { FileText, Upload, Loader2, AlertTriangle, CheckCircle2, ExternalLink, FileCheck2 } from "lucide-react";
+import { API_BASE } from "@/lib/api";
 
-const anomalies = [
-  { item: "Bitumen Grade 60/70", report: "₹65,000/MT", market: "₹52,000/MT", diff: "+25%", status: "critical" },
-  { item: "Reinforcement Steel (TMT)", report: "₹78,000/MT", market: "₹74,000/MT", diff: "+5%", status: "medium" },
-  { item: "M40 Concrete Mix", report: "₹8,500/cum", market: "₹8,400/cum", diff: "+1%", status: "low" },
-];
+type Extraction = {
+  extracted: boolean;
+  reported_progress_pct?: number;
+  matched_line?: string;
+  confidence_score?: number;
+  all_candidates?: { value: number; score: number; line: string }[];
+  text_excerpt?: string;
+  reason?: string;
+};
 
-export function DPRValidator() {
-  const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [showResults, setShowResults] = useState(false);
+type DprRecord = {
+  project_id: string;
+  reported_progress_pct: number;
+  source: string;
+  source_url: string | null;
+  reported_date: string;
+  ingested_at: string;
+  raw_excerpt: string | null;
+};
 
-  const [auditResult, setAuditResult] = useState<any>(null);
+type Analysis = {
+  status: string;
+  reported_progress_pct: number | null;
+  satellite_actual_pct: number;
+  discrepancy_pct: number | null;
+};
 
-  const handleDocAnalysis = async (file: File) => {
-    setIsAnalyzing(true);
-    setAuditResult(null);
+type AnalyzeDoc = {
+  filename: string;
+  attribution: { project_id: string | null; contractor: string | null; site: string | null };
+  extraction: Extraction;
+  dpr_record: DprRecord | null;
+  satellite_analysis: Analysis | null;
+  audit_notice: { available: boolean; text?: string; reason?: string } | null;
+};
 
-    const formData = new FormData();
-    formData.append("file", file);
+type Props = { projectId: string | null };
 
+export function DPRValidator({ projectId }: Props) {
+  const [isUploading, setIsUploading] = useState(false);
+  const [result, setResult] = useState<AnalyzeDoc | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [existingDpr, setExistingDpr] = useState<DprRecord | null>(null);
+
+  useEffect(() => {
+    setResult(null);
+    setError(null);
+    setExistingDpr(null);
+    if (!projectId) return;
+    fetch(`${API_BASE}/dpr/${projectId}`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.project_id && d.reported_progress_pct != null) setExistingDpr(d);
+      })
+      .catch(() => {});
+  }, [projectId]);
+
+  const handle = async (file: File) => {
+    setIsUploading(true);
+    setError(null);
+    setResult(null);
+    const fd = new FormData();
+    fd.append("file", file);
+    if (projectId) fd.append("project_id", projectId);
     try {
-      const response = await fetch("http://localhost:8000/analyze-doc", {
-        method: "POST",
-        body: formData,
-      });
-      const data = await response.json();
-      setAuditResult(data);
-      setShowResults(true);
-    } catch (error) {
-      console.error("Document analysis failed:", error);
+      const r = await fetch(`${API_BASE}/analyze-doc`, { method: "POST", body: fd });
+      if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
+      setResult(await r.json());
+    } catch (e) {
+      setError(String(e));
     } finally {
-      setIsAnalyzing(false);
+      setIsUploading(false);
     }
   };
 
   return (
-    <div className="glass rounded-3xl p-8 border border-white/5 h-full flex flex-col">
-      <div className="flex items-center gap-3 mb-8">
-        <div className="w-12 h-12 bg-secondary/20 rounded-2xl flex items-center justify-center border border-secondary/20">
-          <FileText className="text-secondary w-6 h-6" />
+    <div className="surface p-6 fade-in">
+      <header className="flex items-center gap-3 mb-5">
+        <div className="w-9 h-9 rounded-lg bg-[color:var(--primary-soft)] flex items-center justify-center">
+          <FileText className="w-4 h-4 text-[color:var(--primary)]" />
         </div>
         <div>
-          <h3 className="text-xl font-bold">DPR Lie Detector</h3>
-          <p className="text-muted text-sm">Multimodal BOQ Anomaly Scoring</p>
+          <p className="text-[11px] font-bold uppercase tracking-widest text-[color:var(--muted)]">DPR Validator</p>
+          <h3 className="text-base font-semibold">OCR-driven progress extraction</h3>
         </div>
-      </div>
+      </header>
 
-      {!showResults ? (
-        <div className="flex-1 flex flex-col gap-6">
-          <label className="flex-1 border-2 border-dashed border-white/10 rounded-2xl flex flex-col items-center justify-center cursor-pointer hover:border-secondary/50 hover:bg-secondary/5 transition-all group">
-            <input 
-              type="file" 
-              className="hidden" 
-              accept=".pdf"
-              onChange={(e) => e.target.files?.[0] && handleDocAnalysis(e.target.files[0])} 
-            />
-            {isAnalyzing ? (
-              <div className="text-center">
-                <Loader2 className="w-12 h-12 text-secondary animate-spin mx-auto mb-4" />
-                <p className="font-bold">OCR & LayoutLM Analysis...</p>
-                <p className="text-xs text-muted mt-1">Comparing vs State Schedule of Rates</p>
-              </div>
-            ) : (
-              <>
-                <div className="w-16 h-16 bg-white/5 rounded-full flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
-                  <Search className="text-muted group-hover:text-secondary" />
-                </div>
-                <p className="font-bold text-foreground/80">Upload Daily Progress Report (PDF)</p>
-                <p className="text-xs text-muted mt-1">Cross-referencing SOR 2024-25</p>
-              </>
-            )}
-          </label>
-          
-          <div className="bg-white/5 rounded-2xl p-4 flex items-center gap-3">
-            <AlertTriangle className="text-accent w-5 h-5" />
-            <p className="text-xs text-muted">
-              <span className="text-accent font-bold">Hackathon Insight:</span> This model catches "Ghost Billings" by cross-verifying reported rates with dynamic market data.
-            </p>
-          </div>
-        </div>
-      ) : (
-        <div className="flex-1 flex flex-col animate-in fade-in duration-500">
-          <div className="bg-black/20 p-4 rounded-xl mb-4 border border-white/5">
-            <p className="text-[10px] text-muted uppercase font-bold mb-2">OCR Extracted Data</p>
-            <p className="text-[10px] font-mono leading-tight h-24 overflow-y-auto italic">
-              {auditResult?.extracted_text}
-            </p>
-          </div>
-
-          <div className="space-y-4 flex-1 overflow-y-auto max-h-[150px] pr-2 custom-scrollbar">
-            {anomalies.map((item, i) => (
-              <div key={i} className="bg-white/5 rounded-xl p-4 border border-white/5 flex justify-between items-center">
-                <div>
-                  <p className="text-sm font-bold">{item.item}</p>
-                  <div className="flex gap-4 mt-1">
-                    <p className="text-[10px] text-muted">Reported: <span className="text-foreground">{item.report}</span></p>
-                    <p className="text-[10px] text-muted">Market Ref: <span className="text-foreground">{item.market}</span></p>
-                  </div>
-                </div>
-                <div className={cn(
-                  "px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest",
-                  item.status === "critical" ? "bg-red-500/20 text-red-500" : "bg-amber-500/20 text-amber-500"
-                )}>
-                  {item.diff} Inflated
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="mt-6 pt-6 border-t border-white/10 space-y-4">
-            <div className="bg-secondary/10 p-4 rounded-2xl border border-secondary/20">
-              <p className="text-[10px] text-secondary font-black uppercase mb-2 tracking-widest">Local AI Audit Notice</p>
-              <p className="text-[10px] font-medium leading-relaxed whitespace-pre-wrap max-h-32 overflow-y-auto">
-                {auditResult?.audit_notice}
+      {existingDpr && !result && (
+        <div className="surface-elev p-4 mb-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex-1 min-w-0">
+              <p className="text-[10px] uppercase tracking-widest text-[color:var(--muted)] mb-1">Currently ingested DPR</p>
+              <p className="text-sm font-semibold">{existingDpr.source}</p>
+              <p className="text-xs text-[color:var(--muted)] mt-1">
+                Reported <span className="text-[color:var(--foreground)] font-semibold metric-value">{existingDpr.reported_progress_pct}%</span> ·
+                date {existingDpr.reported_date}
               </p>
+              {existingDpr.source_url && (
+                <a href={existingDpr.source_url} target="_blank" rel="noreferrer" className="text-[11px] text-[color:var(--primary)] hover:underline inline-flex items-center gap-1 mt-1">
+                  Open source PDF <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
             </div>
-            
-            <div className="flex justify-between items-center">
-              <div>
-                <p className="text-xs text-muted font-bold uppercase">Estimated Inflation</p>
-                <p className="text-xl font-bold text-red-500">₹4.2 Lakhs</p>
-              </div>
-              <button 
-                onClick={() => { setShowResults(false); setAuditResult(null); }}
-                className="bg-white/10 hover:bg-white/20 px-4 py-2 rounded-xl text-xs font-bold transition-all"
-              >
-                Reset
-              </button>
-            </div>
-            <button className="w-full py-4 bg-secondary text-white rounded-2xl font-bold glow-blue hover:opacity-90 transition-all flex items-center justify-center gap-2">
-              <FileCheck className="w-5 h-5" />
-              Flag for Audit Investigation
-            </button>
+            <FileCheck2 className="w-5 h-5 text-[color:var(--success)] shrink-0" />
           </div>
+          {existingDpr.raw_excerpt && (
+            <p className="text-[10px] font-mono text-[color:var(--muted-2)] mt-2 line-clamp-2">{existingDpr.raw_excerpt}</p>
+          )}
         </div>
       )}
+
+      {!isUploading && !result && !error && (
+        <label className="block">
+          <input type="file" accept="application/pdf" className="hidden" onChange={(e) => e.target.files?.[0] && handle(e.target.files[0])} />
+          <div className="border-2 border-dashed border-[color:var(--border-strong)] rounded-xl py-12 flex flex-col items-center justify-center cursor-pointer hover:border-[color:var(--primary)] hover:bg-[color:var(--primary-soft)] transition-all">
+            <Upload className="w-6 h-6 text-[color:var(--muted)] mb-3" />
+            <p className="text-sm font-semibold">{existingDpr ? "Upload an updated DPR" : "Upload a Daily Progress Report"}</p>
+            <p className="text-xs text-[color:var(--muted)] mt-1">PDF · Tesseract OCR + percentage extraction</p>
+            <p className="text-[10px] text-[color:var(--muted-2)] mt-3">
+              {projectId ? `Will be saved as DPR for ${projectId}` : "Select a project on the left to save extraction"}
+            </p>
+          </div>
+        </label>
+      )}
+
+      {isUploading && (
+        <div className="flex items-center gap-3 py-8 text-[color:var(--muted)]">
+          <Loader2 className="w-4 h-4 animate-spin" />
+          <span className="text-sm">Running OCR · scoring candidates · saving DPR…</span>
+        </div>
+      )}
+
+      {error && (
+        <div className="rounded-lg bg-[color:var(--danger-soft)] border border-[color:var(--danger)]/30 px-4 py-3 text-sm text-[color:var(--danger)]">
+          <p className="font-semibold">Upload failed</p>
+          <p className="text-xs mt-1">{error}</p>
+        </div>
+      )}
+
+      {result && (
+        <div className="space-y-4 fade-in">
+          <div className="flex items-center gap-2 flex-wrap">
+            {result.extraction.extracted ? (
+              <span className="chip chip-success"><CheckCircle2 className="w-3 h-3" /> Extracted</span>
+            ) : (
+              <span className="chip chip-warning"><AlertTriangle className="w-3 h-3" /> No % found</span>
+            )}
+            {result.dpr_record && <span className="chip chip-info">Saved as DPR</span>}
+            {result.satellite_analysis && (
+              <span className={`chip ${result.satellite_analysis.status === "GHOST_ALERT" ? "chip-danger" : result.satellite_analysis.status === "LAG_WARNING" ? "chip-warning" : result.satellite_analysis.status === "NORMAL" ? "chip-success" : "chip-muted"}`}>
+                {result.satellite_analysis.status.replace(/_/g, " ").toLowerCase()}
+              </span>
+            )}
+          </div>
+
+          {result.extraction.extracted && (
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Reported progress" value={`${result.extraction.reported_progress_pct}%`} big />
+              <Field label="Match confidence" value={String(result.extraction.confidence_score ?? "—")} big />
+            </div>
+          )}
+
+          {result.extraction.matched_line && (
+            <div className="surface-elev p-3">
+              <p className="text-[10px] uppercase tracking-widest text-[color:var(--muted)] mb-1">Matched line (OCR)</p>
+              <p className="text-[11px] font-mono">{result.extraction.matched_line}</p>
+            </div>
+          )}
+
+          {result.satellite_analysis && result.satellite_analysis.discrepancy_pct != null && (
+            <div className="surface-elev p-4">
+              <p className="text-[10px] uppercase tracking-widest text-[color:var(--muted)] mb-2">Reported vs Satellite</p>
+              <div className="grid grid-cols-3 gap-3 text-sm">
+                <div>
+                  <p className="text-[10px] text-[color:var(--muted)]">Reported</p>
+                  <p className="text-lg font-semibold metric-value">{result.satellite_analysis.reported_progress_pct}%</p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-[color:var(--muted)]">Satellite</p>
+                  <p className="text-lg font-semibold metric-value">{result.satellite_analysis.satellite_actual_pct}%</p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-[color:var(--muted)]">Discrepancy</p>
+                  <p className={`text-lg font-semibold metric-value ${result.satellite_analysis.discrepancy_pct > 15 ? "text-[color:var(--danger)]" : "text-[color:var(--foreground)]"}`}>
+                    {result.satellite_analysis.discrepancy_pct > 0 ? "+" : ""}{result.satellite_analysis.discrepancy_pct}%
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {result.audit_notice?.available && result.audit_notice.text && (
+            <div className="surface-elev p-4">
+              <p className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)] mb-2">Mistral-7B audit notice</p>
+              <pre className="text-[11px] leading-relaxed whitespace-pre-wrap font-mono max-h-60 overflow-y-auto scroll-thin">{result.audit_notice.text}</pre>
+            </div>
+          )}
+
+          {!result.extraction.extracted && (
+            <details className="surface-elev p-3">
+              <summary className="text-[11px] font-semibold cursor-pointer text-[color:var(--muted)]">Why was nothing extracted?</summary>
+              <p className="text-xs mt-2 text-[color:var(--muted)]">{result.extraction.reason}</p>
+              {result.extraction.text_excerpt && (
+                <pre className="text-[10px] font-mono mt-2 whitespace-pre-wrap text-[color:var(--muted-2)] max-h-40 overflow-y-auto scroll-thin">{result.extraction.text_excerpt}</pre>
+              )}
+            </details>
+          )}
+
+          <button onClick={() => { setResult(null); setError(null); }} className="btn btn-secondary w-full">Upload another DPR</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Field({ label, value, big }: { label: string; value: string; big?: boolean }) {
+  return (
+    <div className="surface-elev p-3">
+      <p className="text-[10px] uppercase tracking-widest text-[color:var(--muted)]">{label}</p>
+      <p className={`${big ? "text-2xl" : "text-sm"} font-semibold metric-value mt-1`}>{value}</p>
     </div>
   );
 }

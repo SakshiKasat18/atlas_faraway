@@ -1,0 +1,12 @@
+fastapi
+uvicorn
+python-multipart
+ultralytics
+opencv-python
+numpy
+pillow
+llama-cpp-python
+pdf2image
+pytesseract
+rasterio>=1.4
+pystac-client>=0.8

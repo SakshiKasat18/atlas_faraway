@@ -1,0 +1,61 @@
+{
+  "id": "PRJ-NMA",
+  "project": "Navi Mumbai International Airport",
+  "contractor": "Adani Airport Holdings",
+  "location": [
+    19.029,
+    73.074
+  ],
+  "bbox": [
+    73.06,
+    19.02,
+    73.09,
+    19.04
+  ],
+  "baseline_date": "2020-12-18",
+  "current_date": "2026-05-11",
+  "baseline_scene_id": "S2B_43QBB_20201218_1_L2A",
+  "current_scene_id": "S2B_43QBB_20260511_0_L2A",
+  "baseline_cloud_cover": 1.198347,
+  "current_cloud_cover": 8.22764,
+  "landcover_baseline_pct": {
+    "water": 4.31,
+    "vegetation": 58.33,
+    "bare_soil": 16.35,
+    "built_up": 13.24,
+    "other": 7.76
+  },
+  "landcover_current_pct": {
+    "water": 0.0,
+    "vegetation": 53.5,
+    "bare_soil": 15.65,
+    "built_up": 26.22,
+    "other": 4.63
+  },
+  "transitions_px": {
+    "vegetation_to_built_up": 3543,
+    "vegetation_to_bare_soil": 2346,
+    "bare_soil_to_built_up": 4851,
+    "built_up_to_vegetation": 845,
+    "total_aoi_px": 71232
+  },
+  "construction_activity_pct": 15.08,
+  "satellite_actual_pct": 26.86,
+  "reported_progress_pct": null,
+  "discrepancy_pct": null,
+  "status": "AWAITING_DPR",
+  "dpr_record": null,
+  "ml_change_detection": null,
+  "confidence": 0.953,
+  "evidence": "Sentinel-2 multi-index classification: 8394 px built-up emergence, 2346 px vegetation cleared, 845 px reverted, between 2020-12-18 and 2026-05-11.",
+  "images": {
+    "ndvi_baseline": "/static/sat/PRJ-NMA_ndvi_baseline.png",
+    "ndvi_current": "/static/sat/PRJ-NMA_ndvi_current.png",
+    "landcover_baseline": "/static/sat/PRJ-NMA_landcover_baseline.png",
+    "landcover_current": "/static/sat/PRJ-NMA_landcover_current.png",
+    "transitions": "/static/sat/PRJ-NMA_transitions.png"
+  },
+  "data_source": "Sentinel-2 L2A via element84 earth-search STAC",
+  "method": "Multi-index land-cover classification (NDVI/NDBI/NDWI/BSI) + bi-temporal transition analysis",
+  "scanned_at": "2026-05-16T06:55:10.794837+00:00"
+}

@@ -1,0 +1,69 @@
+{
+  "id": "PRJ-DME",
+  "project": "Delhi-Mumbai Expressway (Sohna Segment)",
+  "contractor": "L&T / NHAI",
+  "location": [
+    28.247,
+    77.07
+  ],
+  "bbox": [
+    77.05,
+    28.235,
+    77.09,
+    28.26
+  ],
+  "baseline_date": "2020-12-25",
+  "current_date": "2026-05-15",
+  "baseline_scene_id": "S2B_43RFM_20201225_1_L2A",
+  "current_scene_id": "S2A_43RFM_20260515_0_L2A",
+  "baseline_cloud_cover": 1.960743,
+  "current_cloud_cover": 0.000531,
+  "landcover_baseline_pct": {
+    "water": 0.0,
+    "vegetation": 55.47,
+    "bare_soil": 14.57,
+    "built_up": 28.03,
+    "other": 1.93
+  },
+  "landcover_current_pct": {
+    "water": 0.0,
+    "vegetation": 47.98,
+    "bare_soil": 10.39,
+    "built_up": 40.63,
+    "other": 1.01
+  },
+  "transitions_px": {
+    "vegetation_to_built_up": 17674,
+    "vegetation_to_bare_soil": 4660,
+    "bare_soil_to_built_up": 7285,
+    "built_up_to_vegetation": 7394,
+    "total_aoi_px": 112351
+  },
+  "construction_activity_pct": 26.36,
+  "satellite_actual_pct": 48.58,
+  "reported_progress_pct": 100.0,
+  "discrepancy_pct": 51.42,
+  "status": "GHOST_ALERT",
+  "dpr_record": {
+    "project_id": "PRJ-DME",
+    "reported_progress_pct": 100.0,
+    "source": "NHAI Monthly Progress Report (Delhi-Mumbai Expressway, March 2023, Haryana Pkg 1 Sohna section)",
+    "source_url": "https://nhai.gov.in/nhai/sites/default/files/mix_file/Delhi-Mumbai-Award-Status-Mar-23_v1.pdf",
+    "reported_date": "2023-03-31",
+    "ingested_at": "2026-05-16T06:36:35.340796+00:00",
+    "raw_excerpt": "Haryana Pkg 1 0.000 18.460 18 Completed 05-Mar-19 13-Sep-19 Completed APCO Infratech 100%"
+  },
+  "ml_change_detection": null,
+  "confidence": 0.99,
+  "evidence": "Sentinel-2 multi-index classification: 24959 px built-up emergence, 4660 px vegetation cleared, 7394 px reverted, between 2020-12-25 and 2026-05-15.",
+  "images": {
+    "ndvi_baseline": "/static/sat/PRJ-DME_ndvi_baseline.png",
+    "ndvi_current": "/static/sat/PRJ-DME_ndvi_current.png",
+    "landcover_baseline": "/static/sat/PRJ-DME_landcover_baseline.png",
+    "landcover_current": "/static/sat/PRJ-DME_landcover_current.png",
+    "transitions": "/static/sat/PRJ-DME_transitions.png"
+  },
+  "data_source": "Sentinel-2 L2A via element84 earth-search STAC",
+  "method": "Multi-index land-cover classification (NDVI/NDBI/NDWI/BSI) + bi-temporal transition analysis",
+  "scanned_at": "2026-05-16T07:02:39.505084+00:00"
+}

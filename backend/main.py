@@ -1,25 +1,41 @@
-from fastapi import FastAPI, UploadFile, File, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
-from ultralytics import YOLO
-import cv2
-import numpy as np
 import os
 import shutil
-from agent import agent
-import asyncio
-from pdf2image import convert_from_path
+from pathlib import Path
+from typing import Optional
+
+BACKEND_DIR = Path(__file__).parent
+STATIC_DIR = BACKEND_DIR / "static"
+SAT_CACHE_DIR = BACKEND_DIR / "satellite_cache"
+PPE_WEIGHTS = BACKEND_DIR / "construction_safety.pt"
+
 import pytesseract
-from PIL import Image
-from forensics import detect_ela
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from pdf2image import convert_from_path
+from ultralytics import YOLO
+
+from agent import agent
+from dpr_extractor import extract_reported_progress
+from forensics import analyze_image_forensics
+from satellite import (
+    DPR_DIR,
+    PROJECTS,
+    analyze_project,
+    get_satellite_alerts,
+    save_dpr_record,
+)
+
+VIOLATION_LABELS = {"NO-Safety Vest", "NO-Hardhat", "NO-Mask"}
+PPE_CONF_THRESHOLD = 0.40
 
 app = FastAPI()
 
-# Mount static files to serve detection images
-os.makedirs("backend/static", exist_ok=True)
-app.mount("/static", StaticFiles(directory="backend/static"), name="static")
+STATIC_DIR.mkdir(parents=True, exist_ok=True)
+SAT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+app.mount("/static/sat", StaticFiles(directory=str(SAT_CACHE_DIR)), name="satellite_static")
 
-# Enable CORS for Next.js frontend
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -27,132 +43,302 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Load Models
-PPE_MODEL = YOLO('backend/construction_safety.pt')
+PPE_MODEL = YOLO(str(PPE_WEIGHTS))
+
+
+def _resolve_attribution(project_id, contractor, site):
+    if project_id:
+        if project_id not in PROJECTS:
+            raise HTTPException(status_code=404, detail=f"Unknown project_id: {project_id}")
+        p = PROJECTS[project_id]
+        return {
+            "project_id": project_id,
+            "contractor": contractor or p["contractor"],
+            "site": site or p["name"],
+        }
+    return {
+        "project_id": None,
+        "contractor": contractor,
+        "site": site,
+    }
+
 
 @app.get("/")
 async def root():
-    return {"status": "InfraAI Backend Live", "agent_ready": agent.llm is not None}
+    return {
+        "status": "InfraAI Backend Live",
+        "llm_ready": agent.is_ready(),
+        "registered_projects": list(PROJECTS.keys()),
+    }
+
+
+@app.get("/projects")
+async def list_projects():
+    return {pid: {k: v for k, v in p.items() if k != "bbox"} for pid, p in PROJECTS.items()}
+
 
 @app.post("/analyze-site")
-async def analyze_site(file: UploadFile = File(...)):
-    # 1. Save uploaded file
-    temp_path = f"backend/static/upload_{file.filename}"
+async def analyze_site(
+    file: UploadFile = File(...),
+    project_id: Optional[str] = Form(None),
+    contractor: Optional[str] = Form(None),
+    site: Optional[str] = Form(None),
+):
+    attribution = _resolve_attribution(project_id, contractor, site)
+
+    temp_path = STATIC_DIR / f"upload_{file.filename}"
     with open(temp_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
-    
-    # 2. Run Real Vision Detection
-    results = PPE_MODEL(temp_path)
-    
-    violations = []
+
+    results = PPE_MODEL(str(temp_path))
+
     objects_detected = []
-    
+    violations = []
+    output_filename = None
     for r in results:
-        # Save output image with bounding boxes
         output_filename = f"detected_{file.filename}"
-        r.save(filename=f"backend/static/{output_filename}")
-        
+        r.save(filename=str(STATIC_DIR / output_filename))
         for box in r.boxes:
             conf = float(box.conf)
             label = PPE_MODEL.names[int(box.cls)]
-            
-            if conf >= 0.40:
-                objects_detected.append({"label": label, "confidence": conf})
-                if label in ['NO-Safety Vest', 'NO-Hardhat', 'NO-Mask']:
+            if conf >= PPE_CONF_THRESHOLD:
+                objects_detected.append({"label": label, "confidence": round(conf, 3)})
+                if label in VIOLATION_LABELS:
                     violations.append(label)
 
-    # 3. Generate Real AI Notice using Local Mistral
-    violation_str = ", ".join(violations) if violations else "General Safety Compliance"
-    notice = agent.generate_notice(
-        violation_type=violation_str,
-        contractor="ABC Infra Ltd",
-        site_details="Mumbai Metro Line 3, Station 4",
-        context=f"Detected objects: {', '.join([o['label'] for o in objects_detected])}"
-    )
+    has_violations = len(violations) > 0
+    violation_labels_list = sorted(set(violations))
 
-    steps = [
-        {"step": "Perception", "message": f"Analyzing {file.filename} for safety equipment..."},
-        {"step": "Detection", "message": f"YOLO detected {len(objects_detected)} items. {len(violations)} violations found."},
-        {"step": "Reasoning", "message": f"Identified: {violation_str}" if violations else "Site appears compliant."},
-        {"step": "Retrieval", "message": "Cross-referencing IS:7969 Safety Code... Violation confirmed." if violations else "Guidelines satisfied."},
-        {"step": "AI Action", "message": "Local Mistral-7B drafting formal legal notice..."},
-        {"step": "Impact", "message": f"Updating Contractor reputation score (-{len(violations)*2.5} pts)." if violations else "Maintaining stable reputation."}
+    reasoning_log = [
+        {"step": "Input", "message": f"Received '{file.filename}' ({os.path.getsize(temp_path)} bytes)."},
+        {
+            "step": "Attribution",
+            "message": (
+                f"project_id={attribution['project_id']} contractor={attribution['contractor']} site={attribution['site']}"
+                if attribution["project_id"] or attribution["contractor"]
+                else "No project_id or contractor supplied — analysis is unattributed."
+            ),
+        },
+        {
+            "step": "Detection",
+            "message": (
+                f"YOLO ({PPE_MODEL.ckpt_path if hasattr(PPE_MODEL, 'ckpt_path') else 'construction_safety.pt'}): "
+                f"{len(objects_detected)} objects above confidence={PPE_CONF_THRESHOLD}."
+            ),
+        },
+        {
+            "step": "Classification",
+            "message": (
+                f"{len(violation_labels_list)} violation classes triggered: {violation_labels_list}"
+                if has_violations
+                else "No PPE violation classes triggered."
+            ),
+        },
     ]
-    
+
+    legal_notice = None
+    if has_violations:
+        context_lines = [f"Detected violations: {', '.join(violation_labels_list)}."]
+        context_lines.append(
+            "All detected objects: " + ", ".join(f"{o['label']}({o['confidence']})" for o in objects_detected)
+        )
+        legal_notice = agent.generate_notice(
+            violation_type=", ".join(violation_labels_list),
+            contractor=attribution["contractor"],
+            site_details=attribution["site"],
+            context=" ".join(context_lines),
+        )
+        reasoning_log.append({
+            "step": "Notice",
+            "message": (
+                "Mistral-7B generated formal compliance notice."
+                if legal_notice.get("available")
+                else f"Notice skipped: {legal_notice.get('reason')}"
+            ),
+        })
+    else:
+        reasoning_log.append({"step": "Notice", "message": "No notice generated — site appears compliant."})
+
     return {
         "filename": file.filename,
-        "violation_detected": len(violations) > 0,
-        "type": violation_str,
-        "severity": "Critical" if violations else "Normal",
+        "attribution": attribution,
+        "violation_detected": has_violations,
+        "violations": violation_labels_list,
+        "severity": "Critical" if has_violations else "Normal",
         "objects": objects_detected,
-        "reasoning_log": steps,
-        "legal_notice": notice,
-        "output_image": f"/static/{output_filename}"
+        "object_count": len(objects_detected),
+        "ppe_confidence_threshold": PPE_CONF_THRESHOLD,
+        "reasoning_log": reasoning_log,
+        "legal_notice": legal_notice,
+        "output_image": f"/static/{output_filename}" if output_filename else None,
     }
 
+
 @app.post("/analyze-doc")
-async def analyze_doc(file: UploadFile = File(...)):
-    # 1. Save uploaded PDF
-    temp_path = f"backend/static/doc_{file.filename}"
+async def analyze_doc(
+    file: UploadFile = File(...),
+    project_id: Optional[str] = Form(None),
+    contractor: Optional[str] = Form(None),
+    site: Optional[str] = Form(None),
+    save_as_dpr: bool = Form(True),
+):
+    attribution = _resolve_attribution(project_id, contractor, site)
+
+    temp_path = STATIC_DIR / f"doc_{file.filename}"
     with open(temp_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
-    
+
     try:
-        # 2. Convert PDF to Image (first page for demo)
-        pages = convert_from_path(temp_path, first_page=1, last_page=1)
-        if not pages:
-            raise HTTPException(status_code=400, detail="Could not read PDF")
-            
-        img = pages[0]
-        # 3. Run OCR
-        text = pytesseract.image_to_string(img)
-        
-        # 4. Generate Audit using Mistral
-        audit_report = agent.generate_notice(
-            violation_type="Document Discrepancy / Schedule of Rates Audit",
-            contractor="Global Builders",
-            site_details="Reference: SOR 2023",
-            context=f"Extracted Text Fragment: {text[:1000]}"
-        )
-        
-        return {
-            "filename": file.filename,
-            "status": "Audit Complete",
-            "extracted_text": text[:500] + "...",
-            "audit_notice": audit_report
-        }
+        extraction = extract_reported_progress(str(temp_path))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=f"OCR / extraction failed: {e}")
+
+    # Fallback: full first-page OCR text if extractor produced nothing usable
+    if not extraction.get("extracted"):
+        try:
+            pages = convert_from_path(str(temp_path), first_page=1, last_page=1)
+            first_page_text = pytesseract.image_to_string(pages[0]) if pages else ""
+        except Exception:
+            first_page_text = ""
+        extraction["first_page_text_excerpt"] = first_page_text[:800]
+
+    dpr_record = None
+    analysis = None
+    if save_as_dpr and extraction.get("extracted") and attribution["project_id"]:
+        dpr_record = save_dpr_record(
+            project_id=attribution["project_id"],
+            reported_pct=extraction["reported_progress_pct"],
+            source=file.filename,
+            source_url=None,
+            raw_excerpt=extraction["matched_line"],
+        )
+        analysis = analyze_project(attribution["project_id"])
+
+    audit_notice = None
+    if analysis and analysis.get("status") in {"GHOST_ALERT", "LAG_WARNING", "UNREPORTED_PROGRESS"}:
+        audit_notice = agent.generate_notice(
+            violation_type=f"DPR Discrepancy ({analysis['status']})",
+            contractor=attribution["contractor"],
+            site_details=attribution["site"],
+            context=(
+                f"Reported progress {analysis['reported_progress_pct']}% vs "
+                f"satellite-measured {analysis['satellite_actual_pct']}% "
+                f"(discrepancy {analysis['discrepancy_pct']}%). Source DPR: {file.filename}. "
+                f"Evidence: {analysis['evidence']}"
+            ),
+        )
+
+    return {
+        "filename": file.filename,
+        "attribution": attribution,
+        "extraction": extraction,
+        "dpr_record": dpr_record,
+        "satellite_analysis": analysis,
+        "audit_notice": audit_notice,
+    }
+
 
 @app.post("/analyze-forensics")
-async def analyze_forensics(file: UploadFile = File(...)):
-    # 1. Save uploaded file
-    temp_path = f"backend/static/forensics_{file.filename}"
+async def analyze_forensics(
+    file: UploadFile = File(...),
+    project_id: Optional[str] = Form(None),
+    contractor: Optional[str] = Form(None),
+    site: Optional[str] = Form(None),
+):
+    attribution = _resolve_attribution(project_id, contractor, site)
+
+    temp_path = STATIC_DIR / f"forensics_{file.filename}"
     with open(temp_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
-    
+
     try:
-        # 2. Run ELA
-        ela_img = detect_ela(temp_path)
-        ela_filename = f"ela_{file.filename}"
-        ela_img.save(f"backend/static/{ela_filename}")
-        
-        # 3. Generate Analysis using Mistral
-        analysis = agent.generate_notice(
-            violation_type="Image Manipulation / Evidence Tampering",
-            contractor="Unknown / Pending Verification",
-            site_details="Forensics Audit Hub",
-            context="ELA (Error Level Analysis) detected non-uniform error levels across the image, suggesting potential digital modification."
-        )
-        
-        return {
-            "filename": file.filename,
-            "tampering_detected": True,
-            "ela_image": f"/static/{ela_filename}",
-            "ai_analysis": analysis
-        }
+        forensics = analyze_image_forensics(str(temp_path))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=f"Forensics failed: {e}")
+
+    ela_filename = f"ela_{file.filename}"
+    forensics["ela_image"].save(str(STATIC_DIR / ela_filename))
+
+    analysis_notice = None
+    if forensics["tampering_detected"]:
+        analysis_notice = agent.generate_notice(
+            violation_type="Image Manipulation / Evidence Tampering",
+            contractor=attribution["contractor"],
+            site_details=attribution["site"],
+            context=(
+                f"Error Level Analysis statistics: mean={forensics['stats']['mean_error']}, "
+                f"std={forensics['stats']['std_error']}, p95={forensics['stats']['p95_error']}, "
+                f"max={forensics['stats']['max_error']}. Tampering score={forensics['tampering_score']} "
+                f"(threshold 0.45)."
+            ),
+        )
+
+    return {
+        "filename": file.filename,
+        "attribution": attribution,
+        "tampering_detected": forensics["tampering_detected"],
+        "tampering_score": forensics["tampering_score"],
+        "ela_stats": forensics["stats"],
+        "ela_image": f"/static/{ela_filename}",
+        "ai_analysis": analysis_notice,
+    }
+
+
+@app.get("/satellite-alerts")
+async def satellite_alerts():
+    return {"projects": list(PROJECTS.keys()), "alerts": get_satellite_alerts()}
+
+
+@app.post("/refresh-satellite/{project_id}")
+async def refresh_satellite(project_id: str, ml: bool = False):
+    if project_id not in PROJECTS:
+        raise HTTPException(status_code=404, detail=f"Unknown project {project_id}")
+    result = analyze_project(project_id, run_ml=ml)
+    if "error" in result:
+        raise HTTPException(status_code=502, detail=result["error"])
+    return result
+
+
+@app.post("/upload-dpr/{project_id}")
+async def upload_dpr(
+    project_id: str,
+    file: UploadFile = File(...),
+    source: Optional[str] = Form(None),
+    source_url: Optional[str] = Form(None),
+):
+    if project_id not in PROJECTS:
+        raise HTTPException(status_code=404, detail=f"Unknown project {project_id}")
+    pdf_path = DPR_DIR / f"{project_id}_{file.filename}"
+    with open(pdf_path, "wb") as buf:
+        shutil.copyfileobj(file.file, buf)
+    extraction = extract_reported_progress(pdf_path)
+    if not extraction.get("extracted"):
+        raise HTTPException(
+            status_code=422,
+            detail={"reason": "Could not find a progress percentage in the DPR", **extraction},
+        )
+    record = save_dpr_record(
+        project_id=project_id,
+        reported_pct=extraction["reported_progress_pct"],
+        source=source or file.filename,
+        source_url=source_url,
+        raw_excerpt=extraction["matched_line"],
+    )
+    analysis = analyze_project(project_id)
+    return {"dpr": record, "extraction": extraction, "analysis": analysis}
+
+
+@app.get("/dpr/{project_id}")
+async def get_dpr(project_id: str):
+    if project_id not in PROJECTS:
+        raise HTTPException(status_code=404, detail=f"Unknown project {project_id}")
+    f = DPR_DIR / f"{project_id}.json"
+    if not f.exists():
+        return {"project_id": project_id, "status": "no_dpr_ingested"}
+    import json as _json
+    with open(f) as fh:
+        return _json.load(fh)
+
 
 if __name__ == "__main__":
     import uvicorn

@@ -31,10 +31,14 @@ The system uses a multi-model approach where each AI component has a specific jo
 - **Role:** Image integrity verification.
 - **How it works:** It scans uploaded site photos for digital manipulation or photoshopping. This prevents contractors from submitting fake evidence of work completion.
 
-### 5. The Auditor: Satellite Analysis (Mock)
+### 5. The Auditor: Satellite Change Detection (Real Sentinel-2)
 - **Role:** Large-scale project verification and anti-corruption.
-- **How it works:** It compares "Paper Progress" (what the contractor reports in the DPR) against "Satellite Reality" (what is actually visible from space using multi-spectral or SAR imaging).
-- **Goal:** To detect "Ghost Projects"—work that has been billed and reported as complete but hasn't actually started on the ground. This ensures that government funds are only spent on physical progress.
+- **Data source:** Sentinel-2 L2A 10 m imagery, fetched live via the [element84 earth-search STAC API](https://earth-search.aws.element84.com/v1) (no API key required).
+- **How it works:** For each registered project AOI, we pull two cloud-filtered scenes (baseline + current), do a windowed read of bands B04 (red) and B08 (NIR) over the project bbox with `rasterio`, compute per-pixel NDVI for both dates, and threshold the NDVI delta to estimate construction activity (vegetation removal / ground disturbance). The result is compared against the contractor's reported progress to flag `GHOST_ALERT`, `LAG_WARNING`, or `UNREPORTED_PROGRESS`.
+- **Goal:** Detect "Ghost Projects" — work that has been billed and reported as complete but hasn't actually started on the ground. Ensures that government funds are only spent on physical progress.
+- **Run it:** `python backend/satellite.py` refreshes the cache (JSON + NDVI PNGs in `backend/satellite_cache/`). Pre-baked cache is committed so the demo works offline. FastAPI exposes `GET /satellite-alerts` and `POST /refresh-satellite/{project_id}`.
+- **Registered AOIs:** Navi Mumbai International Airport (PRJ-NMA), Dholera Smart City (PRJ-DHL), Delhi–Mumbai Expressway Sohna segment (PRJ-DME).
+- **Limitation (honest):** NDVI-only is a first-pass change-detection signal. It works well for green-field construction (vegetation → bare earth) but under-reports finished assets where the AOI is much larger than the asset footprint. Roadmap: add NDBI (built-up index) and a pretrained Siamese change-detection model (ChangeFormer / Prithvi).
 
 ---
 
