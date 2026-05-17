@@ -1,21 +1,23 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Satellite, FileText, Shield, SearchCode, ExternalLink, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { Satellite, FileText, Shield, SearchCode, ShieldCheck, ExternalLink, AlertTriangle, CheckCircle2 } from "lucide-react";
 import { ProjectsRail } from "@/components/ProjectsRail";
 import { SatelliteView } from "@/components/SatelliteView";
 import { DPRValidator } from "@/components/DPRValidator";
 import { SiteGuard } from "@/components/SiteGuard";
 import { TruthLens } from "@/components/TruthLens";
+import { ContractorTrust } from "@/components/ContractorTrust";
 import { fetchAlerts, SatelliteAlert } from "@/lib/api";
 
-type Tab = "satellite" | "dpr" | "ppe" | "forensics";
+type Tab = "satellite" | "dpr" | "ppe" | "forensics" | "governance";
 
 const TABS: { key: Tab; label: string; icon: typeof Satellite; hint: string }[] = [
   { key: "satellite", label: "Satellite", icon: Satellite, hint: "Sentinel-2 change detection" },
   { key: "dpr", label: "DPR", icon: FileText, hint: "Upload progress report" },
   { key: "ppe", label: "PPE Safety", icon: Shield, hint: "YOLO site photo audit" },
   { key: "forensics", label: "Forensics", icon: SearchCode, hint: "Verify image authenticity" },
+  { key: "governance", label: "NCRI Score", icon: ShieldCheck, hint: "Contractor reliability index" },
 ];
 
 const STATUS_TONE: Record<string, { chip: string; label: string }> = {
@@ -89,6 +91,7 @@ export default function Home() {
               {tab === "dpr" && <DPRValidator projectId={current.id} />}
               {tab === "ppe" && <SiteGuard projectId={current.id} />}
               {tab === "forensics" && <TruthLens projectId={current.id} />}
+              {tab === "governance" && <ContractorTrust projectId={current.id} />}
             </div>
           </div>
         )}
