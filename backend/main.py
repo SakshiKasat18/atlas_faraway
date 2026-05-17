@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 from pathlib import Path
@@ -7,6 +8,7 @@ BACKEND_DIR = Path(__file__).parent
 STATIC_DIR = BACKEND_DIR / "static"
 SAT_CACHE_DIR = BACKEND_DIR / "satellite_cache"
 PPE_WEIGHTS = BACKEND_DIR / "construction_safety.pt"
+LEDGER_PATH = SAT_CACHE_DIR / "audit_ledgers.json"
 
 import pytesseract
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
@@ -18,6 +20,17 @@ from ultralytics import YOLO
 from agent import agent
 from dpr_extractor import extract_reported_progress
 from forensics import analyze_image_forensics
+from ncri_engine import (
+    add_violation_to_ledger,
+    add_progress_to_timeline,
+    calculate_financial_risk,
+    calculate_ncri_score,
+    classify_dpr_severity,
+    classify_ela_severity,
+    get_eligibility_status,
+    get_severity_meta,
+    DEDUCTIONS,
+)
 from satellite import (
     DPR_DIR,
     PROJECTS,
@@ -44,6 +57,19 @@ app.add_middleware(
 )
 
 PPE_MODEL = YOLO(str(PPE_WEIGHTS))
+
+
+def _load_ledger() -> dict:
+    """Load audit_ledgers.json; return empty dict if file missing."""
+    if LEDGER_PATH.exists():
+        with open(LEDGER_PATH, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return {}
+
+
+def _save_ledger(ledger: dict) -> None:
+    with open(LEDGER_PATH, "w", encoding="utf-8") as f:
+        json.dump(ledger, f, indent=2, ensure_ascii=False)
 
 
 def _resolve_attribution(project_id, contractor, site):
@@ -109,6 +135,11 @@ async def analyze_site(
     has_violations = len(violations) > 0
     violation_labels_list = sorted(set(violations))
 
+    # Severity: CRITICAL if any PPE violation, else LOW
+    from ncri_engine import SEVERITY_META
+    severity = "CRITICAL" if has_violations else "LOW"
+    severity_meta = get_severity_meta(severity)
+
     reasoning_log = [
         {"step": "Input", "message": f"Received '{file.filename}' ({os.path.getsize(temp_path)} bytes)."},
         {
@@ -143,6 +174,7 @@ async def analyze_site(
             "All detected objects: " + ", ".join(f"{o['label']}({o['confidence']})" for o in objects_detected)
         )
         legal_notice = agent.generate_notice(
+            category="safety",
             violation_type=", ".join(violation_labels_list),
             contractor=attribution["contractor"],
             site_details=attribution["site"],
@@ -151,7 +183,7 @@ async def analyze_site(
         reasoning_log.append({
             "step": "Notice",
             "message": (
-                "Mistral-7B generated formal compliance notice."
+                f"Notice generated via {legal_notice.get('source', 'unknown')} (category: safety)."
                 if legal_notice.get("available")
                 else f"Notice skipped: {legal_notice.get('reason')}"
             ),
@@ -159,12 +191,26 @@ async def analyze_site(
     else:
         reasoning_log.append({"step": "Notice", "message": "No notice generated — site appears compliant."})
 
+    # --- ledger mutation: write real YOLO violations into NCRI score ---
+    if has_violations and attribution["project_id"]:
+        pid = attribution["project_id"]
+        ledger = _load_ledger()
+        for lbl in violation_labels_list:
+            add_violation_to_ledger(
+                ledger, pid,
+                violation_type="SAFETY_VIOLATION",
+                severity="CRITICAL",
+                description=f"YOLO-detected PPE violation: {lbl} at site '{attribution['site']}'",
+            )
+        _save_ledger(ledger)
+
     return {
         "filename": file.filename,
         "attribution": attribution,
         "violation_detected": has_violations,
         "violations": violation_labels_list,
-        "severity": "Critical" if has_violations else "Normal",
+        "severity": severity,
+        "severity_meta": severity_meta,
         "objects": objects_detected,
         "object_count": len(objects_detected),
         "ppe_confidence_threshold": PPE_CONF_THRESHOLD,
@@ -217,6 +263,7 @@ async def analyze_doc(
     audit_notice = None
     if analysis and analysis.get("status") in {"GHOST_ALERT", "LAG_WARNING", "UNREPORTED_PROGRESS"}:
         audit_notice = agent.generate_notice(
+            category="dpr",
             violation_type=f"DPR Discrepancy ({analysis['status']})",
             contractor=attribution["contractor"],
             site_details=attribution["site"],
@@ -227,6 +274,35 @@ async def analyze_doc(
                 f"Evidence: {analysis['evidence']}"
             ),
         )
+
+    # --- ledger mutation: write DPR discrepancy into NCRI score ---
+    if analysis and attribution["project_id"]:
+        status = analysis.get("status", "")
+        if status in {"GHOST_ALERT", "LAG_WARNING"}:
+            pid = attribution["project_id"]
+            disc = analysis.get("discrepancy_pct") or 0.0
+            reported = analysis.get("reported_progress_pct") or 0.0
+            actual = analysis.get("satellite_actual_pct") or 0.0
+            dpr_severity = classify_dpr_severity(disc)
+            ledger = _load_ledger()
+            add_violation_to_ledger(
+                ledger, pid,
+                violation_type=status,
+                severity=dpr_severity,
+                description=(
+                    f"DPR claimed {reported}% completion; "
+                    f"satellite verified {actual}% — {disc}% discrepancy detected."
+                ),
+            )
+            add_progress_to_timeline(
+                ledger, pid,
+                month=None,  # defaults to today
+                reported_pct=reported,
+                actual_pct=actual,
+                discrepancy=disc,
+                severity=dpr_severity,
+            )
+            _save_ledger(ledger)
 
     return {
         "filename": file.filename,
@@ -259,25 +335,46 @@ async def analyze_forensics(
     ela_filename = f"ela_{file.filename}"
     forensics["ela_image"].save(str(STATIC_DIR / ela_filename))
 
+    tampering_score = forensics["tampering_score"]
+    severity = classify_ela_severity(tampering_score)
+
     analysis_notice = None
     if forensics["tampering_detected"]:
         analysis_notice = agent.generate_notice(
+            category="forensics",
             violation_type="Image Manipulation / Evidence Tampering",
             contractor=attribution["contractor"],
             site_details=attribution["site"],
             context=(
                 f"Error Level Analysis statistics: mean={forensics['stats']['mean_error']}, "
                 f"std={forensics['stats']['std_error']}, p95={forensics['stats']['p95_error']}, "
-                f"max={forensics['stats']['max_error']}. Tampering score={forensics['tampering_score']} "
-                f"(threshold 0.45)."
+                f"max={forensics['stats']['max_error']}. Tampering score={tampering_score} "
+                f"(threshold 0.45). Severity: {severity}."
             ),
         )
+
+    # --- ledger mutation: write ELA tampering into NCRI score ---
+    if forensics["tampering_detected"] and attribution["project_id"]:
+        pid = attribution["project_id"]
+        ledger = _load_ledger()
+        add_violation_to_ledger(
+            ledger, pid,
+            violation_type="IMAGE_TAMPERING",
+            severity=severity,
+            description=(
+                f"ELA forensics: tampering_score={tampering_score:.2f}. "
+                f"Submitted DPR photographs show signs of digital manipulation."
+            ),
+        )
+        _save_ledger(ledger)
 
     return {
         "filename": file.filename,
         "attribution": attribution,
         "tampering_detected": forensics["tampering_detected"],
-        "tampering_score": forensics["tampering_score"],
+        "tampering_score": tampering_score,
+        "severity": severity,
+        "severity_meta": get_severity_meta(severity),
         "ela_stats": forensics["stats"],
         "ela_image": f"/static/{ela_filename}",
         "ai_analysis": analysis_notice,
@@ -338,6 +435,54 @@ async def get_dpr(project_id: str):
     import json as _json
     with open(f) as fh:
         return _json.load(fh)
+
+
+@app.get("/projects/{project_id}/ncri")
+async def get_ncri(project_id: str):
+    """
+    National Contractor Reliability Index (NCRI) scorecard endpoint.
+    Returns NCRI score, eligibility status, financial risk, audit ledger,
+    and 6-month timeline for the given project.
+    """
+    if project_id not in PROJECTS:
+        raise HTTPException(status_code=404, detail=f"Unknown project_id: {project_id}")
+
+    ledger = _load_ledger()
+    project_data = ledger.get(project_id)
+
+    if not project_data:
+        # Minimal fallback if ledger missing for this project
+        return {
+            "project_id": project_id,
+            "ncri_score": 100,
+            "eligibility": get_eligibility_status(100),
+            "financial_risk": calculate_financial_risk(0, 0, 0),
+            "audit_ledger": [],
+            "timeline": [],
+            "active_violations": [],
+        }
+
+    active_violations = project_data.get("active_violations", [])
+    ncri_score = calculate_ncri_score(active_violations)
+
+    # Financial risk from latest timeline discrepancy
+    timeline = project_data.get("timeline", [])
+    latest_discrepancy = timeline[-1]["discrepancy"] if timeline else 0.0
+    contract_value = project_data.get("contract_value_inr", 0)
+    disbursed_ratio = project_data.get("disbursed_ratio", 0)
+    financial_risk = calculate_financial_risk(contract_value, latest_discrepancy, disbursed_ratio)
+
+    return {
+        "project_id": project_id,
+        "project_name": project_data.get("project_name", ""),
+        "contractor": project_data.get("contractor", ""),
+        "ncri_score": ncri_score,
+        "eligibility": get_eligibility_status(ncri_score),
+        "financial_risk": financial_risk,
+        "active_violations": active_violations,
+        "audit_ledger": project_data.get("audit_ledger", []),
+        "timeline": timeline,
+    }
 
 
 if __name__ == "__main__":

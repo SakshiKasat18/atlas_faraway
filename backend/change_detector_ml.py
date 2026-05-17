@@ -7,6 +7,8 @@ from PIL import Image
 from torchvision import transforms
 from torchvision.models import ResNet18_Weights, resnet18
 
+from ncri_engine import classify_change_severity, get_severity_meta
+
 _MODEL = None
 _PREPROCESS = None
 
@@ -74,13 +76,18 @@ def detect_change_ml(bands_t1, bands_t2, project_id, cache_dir):
     b = (255 - heat).astype(np.uint8)
     Image.fromarray(np.stack([r, g, b], axis=-1)).save(cache_dir / f"{project_id}_ml_change.png")
 
+    mean_score = round(float(change_score.mean()), 4)
+    severity = classify_change_severity(mean_score)
+
     return {
         "model": "torchvision ResNet18 (ImageNet1K_V1) — frozen feature extractor",
         "method": "Cosine distance between deep feature maps of bi-temporal RGB composites",
         "grid_shape": list(change_score.shape),
-        "mean_change_score": round(float(change_score.mean()), 4),
+        "mean_change_score": mean_score,
         "max_change_score": round(float(change_score.max()), 4),
         "high_change_cells_pct": round(float((change_score > 0.3).mean()) * 100, 2),
+        "severity": severity,
+        "severity_meta": get_severity_meta(severity),
         "rgb_baseline_image": f"/static/sat/{project_id}_rgb_baseline.png",
         "rgb_current_image": f"/static/sat/{project_id}_rgb_current.png",
         "change_heatmap": f"/static/sat/{project_id}_ml_change.png",

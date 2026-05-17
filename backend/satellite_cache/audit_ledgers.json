@@ -1,0 +1,31 @@
+{
+  "PRJ-NMA": {
+    "project_name": "New Metro Alignment — Noida Extension Phase III",
+    "contractor": "Hindustan Infra Construction Ltd.",
+    "contract_value_inr": 3150000000,
+    "disbursed_ratio": 0.42,
+    "active_violations": [],
+    "timeline": [],
+    "audit_ledger": []
+  },
+
+  "PRJ-DHL": {
+    "project_name": "Delhi-Haridwar Expressway — Package 7B",
+    "contractor": "Om Shiva Road & Infra Pvt. Ltd.",
+    "contract_value_inr": 4800000000,
+    "disbursed_ratio": 0.61,
+    "active_violations": [],
+    "timeline": [],
+    "audit_ledger": []
+  },
+
+  "PRJ-DME": {
+    "project_name": "Delhi-Meerut Expressway — Urban Elevated Section",
+    "contractor": "Skyline Bridge & Highways Corp.",
+    "contract_value_inr": 8750000000,
+    "disbursed_ratio": 0.78,
+    "active_violations": [],
+    "timeline": [],
+    "audit_ledger": []
+  }
+}
