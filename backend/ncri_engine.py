@@ -246,3 +246,88 @@ def calculate_ncri_score(violations: list[dict[str, Any]]) -> int:
         deduction = DEDUCTIONS.get(v.get("type", ""), 0)
         score += deduction
     return max(0, score)
+
+
+# ---------------------------------------------------------------------------
+# Ledger Mutation Helpers
+# (called by main.py after each upload analysis to keep audit_ledgers.json
+#  in sync with the latest governance events in real-time)
+# ---------------------------------------------------------------------------
+
+_RECOMMENDED_ACTIONS: dict[str, str] = {
+    "IMAGE_TAMPERING":  "INITIATE_BLACKLIST_REVIEW",
+    "GHOST_ALERT":      "FREEZE_DISBURSEMENT",
+    "LAG_WARNING":      "ISSUE_SHOW_CAUSE_NOTICE",
+    "SAFETY_VIOLATION": "ESCALATE_PHYSICAL_AUDIT",
+}
+
+
+def add_violation_to_ledger(
+    ledger: dict[str, Any],
+    project_id: str,
+    violation_type: str,
+    severity: str,
+    description: str,
+) -> None:
+    """
+    Append a new violation to active_violations and audit_ledger for the given
+    project in-place.  The caller is responsible for writing the ledger to disk.
+    """
+    if project_id not in ledger:
+        return  # project not registered — skip silently
+
+    today = datetime.date.today().isoformat()
+    project_data = ledger[project_id]
+
+    # --- active_violations ---
+    project_data.setdefault("active_violations", []).append({
+        "type":               violation_type,
+        "severity":           severity,
+        "date":               today,
+        "description":        description,
+        "recommended_action": _RECOMMENDED_ACTIONS.get(violation_type, ""),
+    })
+
+    # --- audit_ledger (balanced running score) ---
+    current_violations = project_data["active_violations"]
+    new_score = calculate_ncri_score(current_violations)
+    deduction = DEDUCTIONS.get(violation_type, 0)
+
+    project_data.setdefault("audit_ledger", []).append({
+        "date":          today,
+        "type":          violation_type,
+        "description":   description,
+        "deduction":     deduction,
+        "severity":      severity,
+        "balance_after": new_score,
+    })
+
+
+def add_progress_to_timeline(
+    ledger: dict[str, Any],
+    project_id: str,
+    month: str,
+    reported_pct: float,
+    actual_pct: float,
+    discrepancy: float,
+    severity: str,
+) -> None:
+    """
+    Append a new satellite timeline node for the given project in-place.
+    Field names match NcriTimelineEntry TypeScript type.
+    The caller is responsible for writing the ledger to disk.
+    """
+    if project_id not in ledger:
+        return
+
+    today = datetime.date.today().isoformat()
+    node = {
+        "month":                    month or today,
+        "dpr_claimed_pct":          round(reported_pct, 1),
+        "satellite_verified_pct":   round(actual_pct, 1),
+        "discrepancy":              round(discrepancy, 1),
+        "severity":                 severity,
+        "satellite_image":          None,  # populated by satellite.py when available
+    }
+    ledger[project_id].setdefault("timeline", []).append(node)
+

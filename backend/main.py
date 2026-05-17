@@ -21,8 +21,11 @@ from agent import agent
 from dpr_extractor import extract_reported_progress
 from forensics import analyze_image_forensics
 from ncri_engine import (
+    add_violation_to_ledger,
+    add_progress_to_timeline,
     calculate_financial_risk,
     calculate_ncri_score,
+    classify_dpr_severity,
     classify_ela_severity,
     get_eligibility_status,
     get_severity_meta,
@@ -188,6 +191,19 @@ async def analyze_site(
     else:
         reasoning_log.append({"step": "Notice", "message": "No notice generated — site appears compliant."})
 
+    # --- ledger mutation: write real YOLO violations into NCRI score ---
+    if has_violations and attribution["project_id"]:
+        pid = attribution["project_id"]
+        ledger = _load_ledger()
+        for lbl in violation_labels_list:
+            add_violation_to_ledger(
+                ledger, pid,
+                violation_type="SAFETY_VIOLATION",
+                severity="CRITICAL",
+                description=f"YOLO-detected PPE violation: {lbl} at site '{attribution['site']}'",
+            )
+        _save_ledger(ledger)
+
     return {
         "filename": file.filename,
         "attribution": attribution,
@@ -259,6 +275,35 @@ async def analyze_doc(
             ),
         )
 
+    # --- ledger mutation: write DPR discrepancy into NCRI score ---
+    if analysis and attribution["project_id"]:
+        status = analysis.get("status", "")
+        if status in {"GHOST_ALERT", "LAG_WARNING"}:
+            pid = attribution["project_id"]
+            disc = analysis.get("discrepancy_pct") or 0.0
+            reported = analysis.get("reported_progress_pct") or 0.0
+            actual = analysis.get("satellite_actual_pct") or 0.0
+            dpr_severity = classify_dpr_severity(disc)
+            ledger = _load_ledger()
+            add_violation_to_ledger(
+                ledger, pid,
+                violation_type=status,
+                severity=dpr_severity,
+                description=(
+                    f"DPR claimed {reported}% completion; "
+                    f"satellite verified {actual}% — {disc}% discrepancy detected."
+                ),
+            )
+            add_progress_to_timeline(
+                ledger, pid,
+                month=None,  # defaults to today
+                reported_pct=reported,
+                actual_pct=actual,
+                discrepancy=disc,
+                severity=dpr_severity,
+            )
+            _save_ledger(ledger)
+
     return {
         "filename": file.filename,
         "attribution": attribution,
@@ -307,6 +352,21 @@ async def analyze_forensics(
                 f"(threshold 0.45). Severity: {severity}."
             ),
         )
+
+    # --- ledger mutation: write ELA tampering into NCRI score ---
+    if forensics["tampering_detected"] and attribution["project_id"]:
+        pid = attribution["project_id"]
+        ledger = _load_ledger()
+        add_violation_to_ledger(
+            ledger, pid,
+            violation_type="IMAGE_TAMPERING",
+            severity=severity,
+            description=(
+                f"ELA forensics: tampering_score={tampering_score:.2f}. "
+                f"Submitted DPR photographs show signs of digital manipulation."
+            ),
+        )
+        _save_ledger(ledger)
 
     return {
         "filename": file.filename,
