@@ -1,8 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import Image from "next/image";
 import { SearchCode, Upload, Loader2, ShieldCheck, ShieldAlert } from "lucide-react";
 import { API_BASE, assetUrl } from "@/lib/api";
+import { useGovernanceEvents } from "@/lib/governanceEvents";
 
 type Stats = { mean_error: number; std_error: number; max_error: number; p95_error: number };
 type Notice = { available: boolean; text?: string; reason?: string };
@@ -23,6 +25,7 @@ export function TruthLens({ projectId }: Props) {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { bump } = useGovernanceEvents();
 
   const handle = async (file: File) => {
     setIsAnalyzing(true);
@@ -35,6 +38,7 @@ export function TruthLens({ projectId }: Props) {
       const r = await fetch(`${API_BASE}/analyze-forensics`, { method: "POST", body: fd });
       if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
       setResult(await r.json());
+      bump();
     } catch (e) {
       setError(String(e));
     } finally {
@@ -105,7 +109,14 @@ export function TruthLens({ projectId }: Props) {
           <div className="grid grid-cols-2 gap-3">
             <div className="rounded-lg overflow-hidden border border-[color:var(--border)] bg-black/40">
               <p className="text-[10px] px-3 py-2 border-b border-[color:var(--border)] font-semibold">ELA map</p>
-              <img src={assetUrl(result.ela_image)!} alt="ELA" className="w-full h-56 object-contain" />
+              <Image
+                src={assetUrl(result.ela_image)!}
+                alt="ELA map"
+                width={480}
+                height={224}
+                className="w-full h-56 object-contain"
+                unoptimized
+              />
             </div>
             <div className="surface-elev p-4">
               <p className="text-[10px] uppercase tracking-widest text-[color:var(--muted)] mb-3">ELA statistics</p>

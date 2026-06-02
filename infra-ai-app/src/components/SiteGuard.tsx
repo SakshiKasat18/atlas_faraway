@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Shield, Upload, Loader2, AlertTriangle, CheckCircle2, ImageIcon } from "lucide-react";
 import { API_BASE, assetUrl } from "@/lib/api";
+import { useGovernanceEvents } from "@/lib/governanceEvents";
 
 type Step = { step: string; message: string };
 type Notice = { available: boolean; text?: string; reason?: string };
@@ -28,6 +29,7 @@ export function SiteGuard({ projectId }: Props) {
   const [log, setLog] = useState<Step[]>([]);
   const [result, setResult] = useState<AnalyzeResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { bump } = useGovernanceEvents();
 
   const handleAnalysis = async (file: File) => {
     setIsUploading(true);
@@ -49,6 +51,7 @@ export function SiteGuard({ projectId }: Props) {
         setLog((prev) => [...prev, data.reasoning_log[i]]);
       }
       setResult(data);
+      bump();
     } catch (e) {
       setError(String(e));
     } finally {

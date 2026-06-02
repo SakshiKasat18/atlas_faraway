@@ -47,7 +47,7 @@ app = FastAPI()
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 SAT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
-app.mount("/static/sat", StaticFiles(directory=str(SAT_CACHE_DIR)), name="satellite_static")
+app.mount("/sat", StaticFiles(directory=str(SAT_CACHE_DIR)), name="satellite_static")
 
 app.add_middleware(
     CORSMiddleware,

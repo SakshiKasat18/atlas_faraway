@@ -335,11 +335,11 @@ def analyze_project(project_id, current_date=None, run_ml=False):
             f"between {baseline.datetime.date().isoformat()} and {current.datetime.date().isoformat()}."
         ),
         "images": {
-            "ndvi_baseline": f"/static/sat/{project_id}_ndvi_baseline.png",
-            "ndvi_current": f"/static/sat/{project_id}_ndvi_current.png",
-            "landcover_baseline": f"/static/sat/{project_id}_landcover_baseline.png",
-            "landcover_current": f"/static/sat/{project_id}_landcover_current.png",
-            "transitions": f"/static/sat/{project_id}_transitions.png",
+            "ndvi_baseline":        f"/sat/{project_id}_ndvi_baseline.png",
+            "ndvi_current":         f"/sat/{project_id}_ndvi_current.png",
+            "landcover_baseline":   f"/sat/{project_id}_landcover_baseline.png",
+            "landcover_current":    f"/sat/{project_id}_landcover_current.png",
+            "transitions":          f"/sat/{project_id}_transitions.png",
         },
         "data_source": "Sentinel-2 L2A via element84 earth-search STAC",
         "method": "Multi-index land-cover classification (NDVI/NDBI/NDWI/BSI) + bi-temporal transition analysis",
