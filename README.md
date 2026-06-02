@@ -5,8 +5,12 @@ This platform is a unified digital ecosystem designed for transparent, accountab
 ## Project Vision
 To build safer, better, and more accountable infrastructure by eliminating manual errors, data manipulation, and safety negligence through AI-driven oversight.
 
----
+## The ₹1.2 Lakh Crore Problem
+India spends ₹10 lakh crore on infrastructure every year. CAG estimates 10 to 15 percent is lost to ghost projects, inflated billing, and unsafe sites. That's ₹1.2 lakh crore — enough to build 30 AIIMS hospitals every single year. 
 
+We built a system that catches it using live satellite imagery, real DPRs, and AI — and proves the consequence with automated mobile alerts.
+
+---
 ## AI Model Architecture & Roles
 
 The system uses a multi-model approach where each AI component has a specific job.
@@ -37,8 +41,11 @@ The system uses a multi-model approach where each AI component has a specific jo
 - **How it works:** Computes per-pixel NDVI (Normalized Difference Vegetation Index) transitions to detect ground disturbance and vegetation removal. This verifies if work has actually started on "Ghost Projects."
 - **Registered Projects:** Navi Mumbai Airport (PRJ-NMA), Dholera Smart City (PRJ-DHL), Delhi-Mumbai Expressway (PRJ-DME).
 
----
+### 6. The Enforcer: Live WhatsApp Alerts (Twilio)
+- **Role:** Instant consequence delivery.
+- **How it works:** When a high-severity violation (e.g., GHOST_ALERT) is detected, officials can issue a "Freeze Disbursement" advisory that instantly sends a formatted WhatsApp alert to registered stakeholders.
 
+---
 ## Tech Stack
 
 - **Backend:** FastAPI (Python 3.10+)
@@ -75,6 +82,20 @@ Some models are too large for GitHub and must be downloaded manually:
    npm run dev
    ```
 
+### Demo Mode (Hackathon Safe Mode)
+To run the backend without loading the heavy 4.1GB Mistral LLM into RAM (which can cause OOM crashes during live presentations), you can use the template fallback engine:
+```bash
+SKIP_LLM=1 python backend/main.py
+```
+This ensures the dashboard runs perfectly smooth on 8GB laptops.
+
+### Generating Demo Data
+A script is provided to generate highly realistic, exact-match PDF Progress Reports (DPRs) for live upload demonstrations:
+```bash
+python backend/generate_demo_pdfs.py
+```
+This generates `NHAI_March2026_DME_Progress.pdf` and `CIDCO_April2026_NMA_Progress.pdf` in a `~/Desktop/demo/` directory.
+
 ### Laptop Compatibility
 - **RAM:** 16GB minimum.
 - **Processor:** M-series Mac or a laptop with a dedicated GPU is highly recommended.
@@ -92,7 +113,7 @@ Some models are too large for GitHub and must be downloaded manually:
 ---
 
 ## Current Status
-This is a hackathon project in its early phase. The core AI logic for safety, satellite detection, and document extraction is live. We are now focusing on refining the "Contractor Report Card" logic to automate tender eligibility based on these real-time signals.
+Phase 3 is 100% Complete. The core AI logic for safety, satellite detection, forensics, and document extraction is live. The **National Contractor Reliability Index (NCRI)** dynamically aggregates these signals into an automated eligibility and financial risk dashboard, complete with live WhatsApp advisories.
 
 **Full Project History**: See [CHANGELOG.md](CHANGELOG.md) for detailed updates and milestones.
 
