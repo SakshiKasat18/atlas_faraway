@@ -71,6 +71,7 @@ export type NcriViolation = {
   date: string;
   description: string;
   severity: SeverityLevel;
+  recommended_action?: string;
 };
 
 export type NcriLedgerEntry = {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ShieldAlert,
   TrendingDown,
@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Loader2,
   IndianRupee,
+  RefreshCw,
 } from "lucide-react";
 import {
   fetchNcri,
@@ -23,6 +24,30 @@ import {
   NcriTimelineEntry,
   SeverityLevel,
 } from "@/lib/api";
+import { useGovernanceEvents } from "@/lib/governanceEvents";
+
+// ── Recommended Action Meta ───────────────────────────────────────────────────
+
+const ACTION_META: Record<string, { icon: string; label: string; color: string; bg: string }> = {
+  ISSUE_SHOW_CAUSE_NOTICE:   { icon: "⚠",  label: "Issue Show-Cause Notice",  color: "#d97706", bg: "rgba(254,243,199,0.15)" },
+  FREEZE_DISBURSEMENT:       { icon: "⛔", label: "Freeze Disbursement",       color: "#dc2626", bg: "rgba(254,226,226,0.15)" },
+  ESCALATE_PHYSICAL_AUDIT:   { icon: "🔎", label: "Escalate Physical Audit",   color: "#7c3aed", bg: "rgba(237,233,254,0.15)" },
+  INITIATE_BLACKLIST_REVIEW: { icon: "🚫", label: "Initiate Blacklist Review", color: "#fca5a5", bg: "rgba(127,29,29,0.35)"  },
+};
+
+function ActionChip({ action }: { action: string }) {
+  const meta = ACTION_META[action];
+  if (!meta) return null;
+  return (
+    <span
+      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold mt-1"
+      style={{ color: meta.color, background: meta.bg, border: `1px solid ${meta.color}30` }}
+    >
+      <span>{meta.icon}</span>
+      {meta.label}
+    </span>
+  );
+}
 
 // ── Severity helpers ──────────────────────────────────────────────────────────
 
@@ -541,23 +566,47 @@ const IDLE_STATE: FetchState = { forId: null, status: "idle", data: null, error:
 
 export function ContractorTrust({ projectId }: { projectId: string }) {
   const [state, setState] = useState<FetchState>(IDLE_STATE);
+  const [displayScore, setDisplayScore] = useState(0);
+  const [syncTime, setSyncTime] = useState<string | null>(null);
+  const animRef = useRef<number | null>(null);
+  const { version } = useGovernanceEvents();
 
   useEffect(() => {
     let cancelled = false;
-    // setState is ONLY called inside async callbacks — never synchronously
     fetchNcri(projectId)
       .then((d) => {
-        if (!cancelled)
+        if (!cancelled) {
           setState({ forId: projectId, status: "success", data: d, error: null });
+          setSyncTime(
+            new Date().toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: false })
+          );
+        }
       })
       .catch((e) => {
         if (!cancelled)
           setState({ forId: projectId, status: "error", data: null, error: e.message });
       });
-    return () => {
-      cancelled = true;
+    return () => { cancelled = true; };
+  }, [projectId, version]);
+
+  // Animate score counter whenever the real score changes
+  const liveScore = state.status === "success" ? state.data.ncri_score : 0;
+  useEffect(() => {
+    if (animRef.current) cancelAnimationFrame(animRef.current);
+    const start = displayScore;
+    const end = liveScore;
+    if (start === end) return;
+    const t0 = performance.now();
+    const tick = (now: number) => {
+      const p = Math.min((now - t0) / 1200, 1);
+      const eased = 1 - Math.pow(1 - p, 3); // cubic ease-out
+      setDisplayScore(Math.round(start + (end - start) * eased));
+      if (p < 1) { animRef.current = requestAnimationFrame(tick); }
     };
-  }, [projectId]);
+    animRef.current = requestAnimationFrame(tick);
+    return () => { if (animRef.current) cancelAnimationFrame(animRef.current); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveScore]);
 
   // Derive loading: no result yet, or the result is for a different project
   const loading = state.forId !== projectId;
@@ -591,16 +640,24 @@ export function ContractorTrust({ projectId }: { projectId: string }) {
         <h3 className="text-base font-semibold tracking-tight">
           National Contractor Reliability Index
         </h3>
-        <p className="text-xs text-[color:var(--muted)] mt-0.5">
-          {data.project_name} · {data.contractor}
-        </p>
+        <div className="flex items-center gap-3 mt-0.5">
+          <p className="text-xs text-[color:var(--muted)]">
+            {data.project_name} · {data.contractor}
+          </p>
+          {syncTime && (
+            <p className="flex items-center gap-1 text-[10px] text-[color:var(--muted-2)]">
+              <RefreshCw className="w-2.5 h-2.5" />
+              Last telemetry sync: {syncTime} IST
+            </p>
+          )}
+        </div>
       </div>
 
       {/* Top row — Gauge + Eligibility + Financial Risk */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Gauge card */}
         <div className="surface p-5 flex flex-col items-center gap-2">
-          <NcriGauge score={data.ncri_score} />
+          <NcriGauge score={displayScore} />
           <div className="flex flex-wrap gap-2 justify-center">
             {data.active_violations.map((v, i) => (
               <SeverityChip key={i} level={v.severity} />
@@ -619,34 +676,46 @@ export function ContractorTrust({ projectId }: { projectId: string }) {
       </div>
 
       {/* Active violations summary */}
-      {data.active_violations.length > 0 && (
-        <div className="surface p-4 flex flex-col gap-2 fade-in">
-          <p className="text-[10px] uppercase tracking-widest text-[color:var(--muted)]">
-            Active Violations ({data.active_violations.length})
-          </p>
-          <div className="flex flex-col gap-2">
-            {data.active_violations.map((v, i) => (
-              <div
-                key={i}
-                className="surface-elev px-3 py-2 flex items-start gap-3"
-              >
-                <SeverityChip level={v.severity} />
-                <div className="flex-1 min-w-0">
+      {data.active_violations.length > 0 && (() => {
+        const shown = data.active_violations.slice(0, 3);
+        const overflow = data.active_violations.length - 3;
+        return (
+          <div className="surface p-4 flex flex-col gap-3 fade-in">
+            <p className="text-[10px] uppercase tracking-widest text-[color:var(--muted)]">
+              Active Violations ({data.active_violations.length})
+            </p>
+            <div className="flex flex-col gap-2">
+              {shown.map((v, i) => (
+                <div
+                  key={i}
+                  className="surface-elev px-3 py-2.5 flex flex-col gap-1"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <SeverityChip level={v.severity} />
+                      <span className="text-[10px] text-[color:var(--muted-2)]">{v.date}</span>
+                    </div>
+                  </div>
                   <p className="text-[11px] font-medium text-[color:var(--foreground)]">
                     {v.type.replace(/_/g, " ")}
                   </p>
-                  <p className="text-[10px] text-[color:var(--muted)] mt-0.5 leading-relaxed">
+                  <p className="text-[10px] text-[color:var(--muted)] leading-relaxed">
                     {v.description}
                   </p>
+                  {v.recommended_action && (
+                    <ActionChip action={v.recommended_action} />
+                  )}
                 </div>
-                <span className="text-[10px] text-[color:var(--muted-2)] flex-shrink-0">
-                  {v.date}
-                </span>
-              </div>
-            ))}
+              ))}
+              {overflow > 0 && (
+                <div className="surface-elev px-3 py-2 text-center">
+                  <span className="text-[10px] text-[color:var(--muted)]">+{overflow} more violation{overflow > 1 ? "s" : ""}</span>
+                </div>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Timeline Replay */}
       {data.timeline.length > 0 && (

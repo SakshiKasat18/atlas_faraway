@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState, startTransition } from "react";
+import { useEffect, useState } from "react";
 import { FileText, Upload, Loader2, AlertTriangle, CheckCircle2, ExternalLink, FileCheck2 } from "lucide-react";
 import { API_BASE } from "@/lib/api";
+import { useGovernanceEvents } from "@/lib/governanceEvents";
 
 type Extraction = {
   extracted: boolean;
@@ -47,26 +48,23 @@ export function DPRValidator({ projectId }: Props) {
   const [result, setResult] = useState<AnalyzeDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [existingDpr, setExistingDpr] = useState<DprRecord | null>(null);
+  const { bump } = useGovernanceEvents();
 
   useEffect(() => {
-    // startTransition marks these resets as low-priority transitions so React
-    // does not treat them as synchronous state mutations inside an effect,
-    // eliminating the cascading-render lint warning.
-    startTransition(() => {
+    // Reset display state for the new project (deferred to avoid cascading renders)
+    const id = setTimeout(() => {
       setResult(null);
       setError(null);
       setExistingDpr(null);
-    });
-    if (!projectId) return;
-    let active = true;
+    }, 0);
+    if (!projectId) return () => clearTimeout(id);
     fetch(`${API_BASE}/dpr/${projectId}`)
       .then((r) => r.json())
       .then((d) => {
-        if (!active) return;
         if (d.project_id && d.reported_progress_pct != null) setExistingDpr(d);
       })
       .catch(() => {});
-    return () => { active = false; };
+    return () => clearTimeout(id);
   }, [projectId]);
 
   const handle = async (file: File) => {
@@ -80,6 +78,7 @@ export function DPRValidator({ projectId }: Props) {
       const r = await fetch(`${API_BASE}/analyze-doc`, { method: "POST", body: fd });
       if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
       setResult(await r.json());
+      bump();
     } catch (e) {
       setError(String(e));
     } finally {

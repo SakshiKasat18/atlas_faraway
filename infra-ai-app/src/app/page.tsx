@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { Satellite, FileText, Shield, SearchCode, ShieldCheck, ExternalLink, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { GovernanceEventsProvider } from "@/lib/governanceEvents";
+import { MountedTab } from "@/components/MountedTab";
 import { ProjectsRail } from "@/components/ProjectsRail";
 import { SatelliteView } from "@/components/SatelliteView";
 import { DPRValidator } from "@/components/DPRValidator";
@@ -49,54 +51,56 @@ export default function Home() {
   const awaitingCount = alerts.filter((a) => a.status === "AWAITING_DPR" || a.status === "AWAITING_SCAN").length;
 
   return (
-    <div className="flex min-h-screen">
-      <ProjectsRail selected={selected} onSelect={setSelected} />
+    <GovernanceEventsProvider>
+      <div className="flex min-h-screen">
+        <ProjectsRail selected={selected} onSelect={setSelected} />
 
-      <main className="flex-1 flex flex-col min-w-0">
-        <header className="border-b border-[color:var(--border)] bg-[color:var(--surface)] px-8 py-4 flex items-center justify-between gap-4">
-          <div>
-            <h1 className="text-lg font-semibold">Executive Command</h1>
-            <p className="text-xs text-[color:var(--muted)] mt-0.5">Real-time infrastructure governance</p>
-          </div>
-          <div className="flex items-center gap-3">
-            <Summary icon={AlertTriangle} tone="danger" label="Ghost alerts" value={ghostCount} />
-            <Summary icon={FileText} tone="muted" label="Awaiting docs" value={awaitingCount} />
-            <BackendIndicator ok={backendOk} />
-          </div>
-        </header>
-
-        {!selected ? (
-          <EmptyState />
-        ) : !current ? (
-          <div className="p-8"><div className="skeleton h-96 w-full" /></div>
-        ) : (
-          <div className="flex-1 overflow-y-auto scroll-thin">
-            <ProjectHeader alert={current} />
-
-            <div className="px-8 pt-2 pb-4 border-b border-[color:var(--border)] flex flex-wrap gap-2 bg-[color:var(--surface)]">
-              {TABS.map((t) => {
-                const Icon = t.icon;
-                return (
-                  <button key={t.key} onClick={() => setTab(t.key)} className={`tab inline-flex items-center gap-2 ${tab === t.key ? "tab-active" : ""}`}>
-                    <Icon className="w-3.5 h-3.5" />
-                    {t.label}
-                    <span className="text-[10px] text-[color:var(--muted-2)] hidden md:inline">· {t.hint}</span>
-                  </button>
-                );
-              })}
+        <main className="flex-1 flex flex-col min-w-0">
+          <header className="border-b border-[color:var(--border)] bg-[color:var(--surface)] px-8 py-4 flex items-center justify-between gap-4">
+            <div>
+              <h1 className="text-lg font-semibold">Executive Command</h1>
+              <p className="text-xs text-[color:var(--muted)] mt-0.5">Real-time infrastructure governance</p>
             </div>
-
-            <div className="p-8 max-w-6xl">
-              {tab === "satellite" && <SatelliteView projectId={current.id} />}
-              {tab === "dpr" && <DPRValidator projectId={current.id} />}
-              {tab === "ppe" && <SiteGuard projectId={current.id} />}
-              {tab === "forensics" && <TruthLens projectId={current.id} />}
-              {tab === "governance" && <ContractorTrust projectId={current.id} />}
+            <div className="flex items-center gap-3">
+              <Summary icon={AlertTriangle} tone="danger" label="Ghost alerts" value={ghostCount} />
+              <Summary icon={FileText} tone="muted" label="Awaiting docs" value={awaitingCount} />
+              <BackendIndicator ok={backendOk} />
             </div>
-          </div>
-        )}
-      </main>
-    </div>
+          </header>
+
+          {!selected ? (
+            <EmptyState />
+          ) : !current ? (
+            <div className="p-8"><div className="skeleton h-96 w-full" /></div>
+          ) : (
+            <div className="flex-1 overflow-y-auto scroll-thin">
+              <ProjectHeader alert={current} />
+
+              <div className="px-8 pt-2 pb-4 border-b border-[color:var(--border)] flex flex-wrap gap-2 bg-[color:var(--surface)]">
+                {TABS.map((t) => {
+                  const Icon = t.icon;
+                  return (
+                    <button key={t.key} onClick={() => setTab(t.key)} className={`tab inline-flex items-center gap-2 ${tab === t.key ? "tab-active" : ""}`}>
+                      <Icon className="w-3.5 h-3.5" />
+                      {t.label}
+                      <span className="text-[10px] text-[color:var(--muted-2)] hidden md:inline">· {t.hint}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="p-8 max-w-6xl">
+                <MountedTab active={tab === "satellite"}><SatelliteView projectId={current.id} /></MountedTab>
+                <MountedTab active={tab === "dpr"}><DPRValidator projectId={current.id} /></MountedTab>
+                <MountedTab active={tab === "ppe"}><SiteGuard projectId={current.id} /></MountedTab>
+                <MountedTab active={tab === "forensics"}><TruthLens projectId={current.id} /></MountedTab>
+                <MountedTab active={tab === "governance"}><ContractorTrust projectId={current.id} /></MountedTab>
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+    </GovernanceEventsProvider>
   );
 }
 

@@ -234,7 +234,10 @@ Government of India"""
 class InfraAgent:
     def __init__(self):
         self.llm = None
-        if os.path.exists(MODEL_PATH):
+        skip_llm = os.environ.get("SKIP_LLM", "0").strip() == "1"
+        if skip_llm:
+            print("[agent] SKIP_LLM=1 set — skipping Mistral load. Template engine active.")
+        elif os.path.exists(MODEL_PATH):
             try:
                 from llama_cpp import Llama  # lazy import — only if model exists
                 print(f"[agent] Loading Mistral-7B from {MODEL_PATH}...")

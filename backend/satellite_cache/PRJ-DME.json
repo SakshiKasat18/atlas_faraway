@@ -57,11 +57,11 @@
   "confidence": 0.99,
   "evidence": "Sentinel-2 multi-index classification: 24959 px built-up emergence, 4660 px vegetation cleared, 7394 px reverted, between 2020-12-25 and 2026-05-15.",
   "images": {
-    "ndvi_baseline": "/static/sat/PRJ-DME_ndvi_baseline.png",
-    "ndvi_current": "/static/sat/PRJ-DME_ndvi_current.png",
-    "landcover_baseline": "/static/sat/PRJ-DME_landcover_baseline.png",
-    "landcover_current": "/static/sat/PRJ-DME_landcover_current.png",
-    "transitions": "/static/sat/PRJ-DME_transitions.png"
+    "ndvi_baseline": "/sat/PRJ-DME_ndvi_baseline.png",
+    "ndvi_current": "/sat/PRJ-DME_ndvi_current.png",
+    "landcover_baseline": "/sat/PRJ-DME_landcover_baseline.png",
+    "landcover_current": "/sat/PRJ-DME_landcover_current.png",
+    "transitions": "/sat/PRJ-DME_transitions.png"
   },
   "data_source": "Sentinel-2 L2A via element84 earth-search STAC",
   "method": "Multi-index land-cover classification (NDVI/NDBI/NDWI/BSI) + bi-temporal transition analysis",
