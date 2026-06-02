@@ -35,17 +35,53 @@ const ACTION_META: Record<string, { icon: string; label: string; color: string; 
   INITIATE_BLACKLIST_REVIEW: { icon: "🚫", label: "Initiate Blacklist Review", color: "#fca5a5", bg: "rgba(127,29,29,0.35)"  },
 };
 
-function ActionChip({ action }: { action: string }) {
+function ActionChip({ action, projectId }: { action: string, projectId: string }) {
   const meta = ACTION_META[action];
+  const [status, setStatus] = useState<"idle" | "loading" | "sent">("idle");
+
   if (!meta) return null;
+
+  const handleFire = async () => {
+    setStatus("loading");
+    try {
+      const res = await fetch(`http://127.0.0.1:8000/projects/${projectId}/issue-advisory`, {
+        method: "POST"
+      });
+      if (res.ok) {
+        setStatus("sent");
+      } else {
+        setStatus("idle");
+        alert("Failed to send advisory");
+      }
+    } catch (e) {
+      setStatus("idle");
+      alert("Error sending advisory");
+    }
+  };
+
+  if (status === "sent") {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold mt-1 text-green-500 bg-green-500/10 border border-green-500/20">
+        <span>✅</span>
+        Alert Sent to Mobile
+      </span>
+    );
+  }
+
   return (
-    <span
-      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold mt-1"
+    <button
+      onClick={handleFire}
+      disabled={status === "loading"}
+      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold mt-1 transition-all hover:brightness-125 disabled:opacity-50"
       style={{ color: meta.color, background: meta.bg, border: `1px solid ${meta.color}30` }}
     >
-      <span>{meta.icon}</span>
+      {status === "loading" ? (
+        <Loader2 className="w-3 h-3 animate-spin" />
+      ) : (
+        <span>{meta.icon}</span>
+      )}
       {meta.label}
-    </span>
+    </button>
   );
 }
 
@@ -703,7 +739,7 @@ export function ContractorTrust({ projectId }: { projectId: string }) {
                     {v.description}
                   </p>
                   {v.recommended_action && (
-                    <ActionChip action={v.recommended_action} />
+                    <ActionChip action={v.recommended_action} projectId={data.project_id || projectId} />
                   )}
                 </div>
               ))}

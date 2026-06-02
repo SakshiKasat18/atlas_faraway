@@ -1,31 +1,204 @@
 {
   "PRJ-NMA": {
-    "project_name": "New Metro Alignment — Noida Extension Phase III",
-    "contractor": "Hindustan Infra Construction Ltd.",
+    "project_name": "Navi Mumbai International Airport",
+    "contractor": "Adani Airport Holdings",
     "contract_value_inr": 3150000000,
     "disbursed_ratio": 0.42,
-    "active_violations": [],
-    "timeline": [],
-    "audit_ledger": []
+    "active_violations": [
+      {
+        "type": "SAFETY_VIOLATION",
+        "date": "2026-05-29",
+        "description": "YOLO-v8 PPE scan on Site-Block-4A detected 3 workers without hardhats on active elevated section. Violation under CPWD Safety Code Clause 7.2.",
+        "severity": "MODERATE",
+        "recommended_action": "ISSUE_SHOW_CAUSE_NOTICE"
+      }
+    ],
+    "timeline": [
+      {
+        "month": "Jan 2026",
+        "dpr_claimed_pct": 28,
+        "satellite_verified_pct": 25,
+        "discrepancy": 3,
+        "severity": "LOW",
+        "satellite_image": "/sat/PRJ-NMA_ndvi_current.png"
+      },
+      {
+        "month": "Feb 2026",
+        "dpr_claimed_pct": 33,
+        "satellite_verified_pct": 31,
+        "discrepancy": 2,
+        "severity": "LOW",
+        "satellite_image": "/sat/PRJ-NMA_ndvi_current.png"
+      },
+      {
+        "month": "Mar 2026",
+        "dpr_claimed_pct": 38,
+        "satellite_verified_pct": 36,
+        "discrepancy": 2,
+        "severity": "LOW",
+        "satellite_image": "/sat/PRJ-NMA_ndvi_current.png"
+      },
+      {
+        "month": "Apr 2026",
+        "dpr_claimed_pct": 42,
+        "satellite_verified_pct": 38,
+        "discrepancy": 4,
+        "severity": "LOW",
+        "satellite_image": "/sat/PRJ-NMA_ndvi_current.png"
+      }
+    ],
+    "audit_ledger": [
+      {
+        "date": "2026-05-29",
+        "type": "SAFETY_VIOLATION",
+        "description": "PPE non-compliance detected on active site section. 3 workers without hardhats. Clause 7.2 CPWD Safety Code.",
+        "deduction": -10,
+        "severity": "MODERATE",
+        "balance_after": 90
+      }
+    ]
   },
 
   "PRJ-DHL": {
-    "project_name": "Delhi-Haridwar Expressway — Package 7B",
-    "contractor": "Om Shiva Road & Infra Pvt. Ltd.",
+    "project_name": "Dholera Smart City Activation Area",
+    "contractor": "DICDL",
     "contract_value_inr": 4800000000,
     "disbursed_ratio": 0.61,
-    "active_violations": [],
-    "timeline": [],
-    "audit_ledger": []
+    "active_violations": [
+      {
+        "type": "LAG_WARNING",
+        "date": "2026-05-21",
+        "description": "DPR March 2026 reports 54% physical completion. Sentinel-2 NDWI/NDBI analysis confirms only 41% land-cover transition consistent with smart city infrastructure. 13% timeline lag detected.",
+        "severity": "CRITICAL",
+        "recommended_action": "ESCALATE_PHYSICAL_AUDIT"
+      }
+    ],
+    "timeline": [
+      {
+        "month": "Dec 2025",
+        "dpr_claimed_pct": 38,
+        "satellite_verified_pct": 36,
+        "discrepancy": 2,
+        "severity": "LOW",
+        "satellite_image": "/sat/PRJ-DHL_ndvi_current.png"
+      },
+      {
+        "month": "Jan 2026",
+        "dpr_claimed_pct": 44,
+        "satellite_verified_pct": 40,
+        "discrepancy": 4,
+        "severity": "LOW",
+        "satellite_image": "/sat/PRJ-DHL_ndvi_current.png"
+      },
+      {
+        "month": "Feb 2026",
+        "dpr_claimed_pct": 49,
+        "satellite_verified_pct": 42,
+        "discrepancy": 7,
+        "severity": "MODERATE",
+        "satellite_image": "/sat/PRJ-DHL_ndvi_current.png"
+      },
+      {
+        "month": "Mar 2026",
+        "dpr_claimed_pct": 54,
+        "satellite_verified_pct": 41,
+        "discrepancy": 13,
+        "severity": "CRITICAL",
+        "satellite_image": "/sat/PRJ-DHL_ndvi_current.png"
+      }
+    ],
+    "audit_ledger": [
+      {
+        "date": "2026-05-21",
+        "type": "LAG_WARNING",
+        "description": "Satellite cross-check flags 13% discrepancy between DPR-reported and verified physical progress on Dholera Activation Area. Possible front-loaded billing. Physical audit escalated.",
+        "deduction": -20,
+        "severity": "CRITICAL",
+        "balance_after": 80
+      }
+    ]
   },
 
   "PRJ-DME": {
-    "project_name": "Delhi-Meerut Expressway — Urban Elevated Section",
-    "contractor": "Skyline Bridge & Highways Corp.",
+    "project_name": "Delhi-Mumbai Expressway (Sohna Segment)",
+    "contractor": "L&T / NHAI",
     "contract_value_inr": 8750000000,
     "disbursed_ratio": 0.78,
-    "active_violations": [],
-    "timeline": [],
-    "audit_ledger": []
+    "active_violations": [
+      {
+        "type": "GHOST_ALERT",
+        "date": "2026-05-28",
+        "description": "DPR (NHAI March 2026) claims 67% physical completion. Sentinel-2 L2A NDVI/NDBI/BSI tri-index analysis on scene S2B_52RGM_20260312 confirms only 31% land-cover transition consistent with expressway construction. Discrepancy: 36%. ₹272.25 Cr disbursed against unverified progress.",
+        "severity": "FRAUD RISK",
+        "recommended_action": "FREEZE_DISBURSEMENT"
+      },
+      {
+        "type": "IMAGE_TAMPERING",
+        "date": "2026-05-26",
+        "description": "ELA forensic analysis on contractor-submitted site photograph (ref: DME-SITE-0441.jpg) detected JPEG block-level error artifacts at mean 31.4 ± 6.2, p95=44.8. Consistent with region-level compositing. Image flagged as potentially manipulated.",
+        "severity": "FRAUD RISK",
+        "recommended_action": "INITIATE_BLACKLIST_REVIEW"
+      }
+    ],
+    "timeline": [
+      {
+        "month": "Nov 2025",
+        "dpr_claimed_pct": 48,
+        "satellite_verified_pct": 22,
+        "discrepancy": 26,
+        "severity": "CRITICAL",
+        "satellite_image": "/sat/PRJ-DME_ndvi_current.png"
+      },
+      {
+        "month": "Dec 2025",
+        "dpr_claimed_pct": 52,
+        "satellite_verified_pct": 24,
+        "discrepancy": 28,
+        "severity": "FRAUD RISK",
+        "satellite_image": "/sat/PRJ-DME_ndvi_current.png"
+      },
+      {
+        "month": "Jan 2026",
+        "dpr_claimed_pct": 57,
+        "satellite_verified_pct": 26,
+        "discrepancy": 31,
+        "severity": "FRAUD RISK",
+        "satellite_image": "/sat/PRJ-DME_ndvi_current.png"
+      },
+      {
+        "month": "Feb 2026",
+        "dpr_claimed_pct": 62,
+        "satellite_verified_pct": 28,
+        "discrepancy": 34,
+        "severity": "FRAUD RISK",
+        "satellite_image": "/sat/PRJ-DME_ndvi_current.png"
+      },
+      {
+        "month": "Mar 2026",
+        "dpr_claimed_pct": 67,
+        "satellite_verified_pct": 31,
+        "discrepancy": 36,
+        "severity": "FRAUD RISK",
+        "satellite_image": "/sat/PRJ-DME_ndvi_current.png"
+      }
+    ],
+    "audit_ledger": [
+      {
+        "date": "2026-05-26",
+        "type": "IMAGE_TAMPERING",
+        "description": "Forensic ELA analysis on site photo DME-SITE-0441.jpg flagged composite manipulation. Score p95=44.8 exceeds fraud threshold. Blacklist review initiated.",
+        "deduction": -50,
+        "severity": "FRAUD RISK",
+        "balance_after": 50
+      },
+      {
+        "date": "2026-05-28",
+        "type": "GHOST_ALERT",
+        "description": "Satellite cross-check on NHAI March 2026 DPR: 36% discrepancy. Disbursement of ₹272.25 Cr against unverified progress. Freeze advisory issued.",
+        "deduction": -40,
+        "severity": "FRAUD RISK",
+        "balance_after": 10
+      }
+    ]
   }
 }

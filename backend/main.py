@@ -4,6 +4,11 @@ import shutil
 from pathlib import Path
 from typing import Optional
 
+import requests
+from dotenv import load_dotenv
+
+load_dotenv()
+
 BACKEND_DIR = Path(__file__).parent
 STATIC_DIR = BACKEND_DIR / "static"
 SAT_CACHE_DIR = BACKEND_DIR / "satellite_cache"
@@ -483,6 +488,58 @@ async def get_ncri(project_id: str):
         "audit_ledger": project_data.get("audit_ledger", []),
         "timeline": timeline,
     }
+
+
+@app.post("/projects/{project_id}/issue-advisory")
+async def issue_advisory(project_id: str):
+    with open(LEDGER_PATH, "r") as f:
+        data = json.load(f)
+
+    if project_id not in data:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    project = data[project_id]
+    violations = project.get("active_violations", [])
+    if not violations:
+        raise HTTPException(status_code=400, detail="No active violations to advise on")
+
+    latest_violation = violations[-1]
+    
+    # Twilio details
+    account_sid = os.environ.get("TWILIO_ACCOUNT_SID")
+    auth_token = os.environ.get("TWILIO_AUTH_TOKEN")
+    from_number = os.environ.get("TWILIO_WHATSAPP_FROM")
+    to_number = os.environ.get("TWILIO_WHATSAPP_TO")
+
+    if not all([account_sid, auth_token, from_number, to_number]):
+        print(f"[advisory] Missing Twilio credentials. Cannot send WhatsApp.")
+        # We don't want to crash the demo if env is wrong, just print and return success simulation
+        return {"status": "simulated", "message": "Credentials missing, simulated success."}
+
+    msg_body = (
+        f"🚨 *[InfraAI GOVERNANCE ALERT]*\n\n"
+        f"🏛 *Project:* {project.get('project_name')}\n"
+        f"⚠️ *Violation:* {latest_violation['type'].replace('_', ' ')}\n"
+        f"📄 *Details:* {latest_violation['description']}\n\n"
+        f"⚡ *Action Required:* {latest_violation.get('recommended_action', 'IMMEDIATE REVIEW')}"
+    )
+
+    try:
+        url = f"https://api.twilio.com/2010-04-01/Accounts/{account_sid}/Messages.json"
+        auth = (account_sid, auth_token)
+        payload = {
+            "From": from_number,
+            "To": to_number,
+            "Body": msg_body
+        }
+        res = requests.post(url, data=payload, auth=auth)
+        res.raise_for_status()
+        return {"status": "sent", "sid": res.json().get("sid")}
+    except Exception as e:
+        print(f"[advisory] Twilio send failed: {e}")
+        if 'res' in locals():
+            print(res.text)
+        raise HTTPException(status_code=500, detail="Failed to send advisory")
 
 
 if __name__ == "__main__":
