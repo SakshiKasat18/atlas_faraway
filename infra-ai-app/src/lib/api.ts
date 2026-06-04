@@ -29,6 +29,8 @@ export type SatelliteAlert = {
     reported_date: string;
   };
   images?: {
+    rgb_baseline: string;
+    rgb_current: string;
     ndvi_baseline: string;
     ndvi_current: string;
     landcover_baseline: string;
@@ -177,10 +179,14 @@ export async function fetchNcri(projectId: string): Promise<NcriData> {
   return r.json();
 }
 
+// Cache-bust key — changes every session so fresh satellite scans always load
+const _CACHE_KEY = Date.now();
+
 export function assetUrl(path: string | null | undefined): string | null {
   if (!path) return null;
   if (path.startsWith("http")) return path;
-  return `${API_BASE}${path}`;
+  // Append cache-buster so browser doesn't serve stale PNGs after a new scan
+  return `${API_BASE}${path}?v=${_CACHE_KEY}`;
 }
 
 export async function fetchTenders(): Promise<{ tenders: Tender[] }> {

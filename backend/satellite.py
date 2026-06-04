@@ -170,25 +170,68 @@ def _class_to_png(cls, out_path):
 
 
 def _ndvi_to_png(ndvi, out_path):
-    arr = np.clip((ndvi + 1) / 2, 0, 1)
-    r = ((1 - arr) * 180 + 40).astype("uint8")
-    g = (arr * 200 + 30).astype("uint8")
-    b = (arr * 60).astype("uint8")
-    Image.fromarray(np.stack([r, g, b], axis=-1)).save(out_path)
+    """NDVI colormap: dark navy=bare/dead → olive=sparse → vivid green=healthy vegetation."""
+    arr = np.clip((ndvi + 1) / 2, 0, 1)  # 0–1 normalised
+    # Dark navy → brown → yellow-green → vivid green
+    r = np.where(arr < 0.5,
+        (arr * 2 * 120).astype(float),          # 0–60: dark→olive
+        (120 - (arr - 0.5) * 2 * 80).astype(float)  # 120⅂40: olive→green
+    )
+    g = np.where(arr < 0.5,
+        (arr * 2 * 100).astype(float),          # 0→100
+        (100 + (arr - 0.5) * 2 * 155).astype(float) # 100→255
+    )
+    b = np.where(arr < 0.5,
+        (arr * 2 * 60).astype(float),           # 0‒60: slight blue tint in bare
+        (60 - (arr - 0.5) * 2 * 50).astype(float)   # fade to 10
+    )
+    Image.fromarray(np.stack([
+        np.clip(r, 0, 255).astype(np.uint8),
+        np.clip(g, 0, 255).astype(np.uint8),
+        np.clip(b, 0, 255).astype(np.uint8),
+    ], axis=-1)).save(out_path)
+
+
+def _rgb_to_png(bands, out_path):
+    """True-colour RGB composite from Sentinel-2 B04/B03/B02 with 2–98 percentile stretch."""
+    rgb = np.stack([bands["red"], bands["green"], bands["blue"]], axis=-1)
+    lo, hi = np.percentile(rgb, [2, 98])
+    rgb = np.clip((rgb - lo) / max(hi - lo, 1e-6), 0, 1)
+    Image.fromarray((rgb * 255).astype(np.uint8)).save(out_path)
 
 
 def _transition_png(cls_t1, cls_t2, out_path):
-    # Highlight construction-relevant transitions
+    """High-contrast transition map for satellite governance oversight.
+    
+    Colour legend:
+      Veg → Built-up  : bright red   (critical — illegal construction)
+      Bare → Built-up : orange       (warning — construction progress)
+      Veg → Bare      : yellow       (clearance — vegetation loss)
+      Built → Veg     : teal         (positive — revegetation)
+      Stable Veg      : dark green   (unchanged healthy vegetation)
+      Stable Built    : dark grey    (unchanged built-up)
+      Other stable    : near-black   (background)
+    """
     h, w = cls_t1.shape
-    img = np.full((h, w, 3), 30, dtype=np.uint8)
-    veg_to_built = (cls_t1 == VEGETATION) & (cls_t2 == BUILT_UP)
-    veg_to_bare = (cls_t1 == VEGETATION) & (cls_t2 == BARE_SOIL)
-    bare_to_built = (cls_t1 == BARE_SOIL) & (cls_t2 == BUILT_UP)
-    built_to_veg = (cls_t1 == BUILT_UP) & (cls_t2 == VEGETATION)
-    img[veg_to_built] = (220, 40, 40)
-    img[bare_to_built] = (240, 120, 30)
-    img[veg_to_bare] = (220, 200, 60)
-    img[built_to_veg] = (60, 200, 120)
+    img = np.full((h, w, 3), 18, dtype=np.uint8)  # near-black background
+
+    # Stable classes (dimmed)
+    stable_veg   = (cls_t1 == VEGETATION) & (cls_t2 == VEGETATION)
+    stable_built = (cls_t1 == BUILT_UP)   & (cls_t2 == BUILT_UP)
+    img[stable_veg]   = (20, 80, 25)     # dark green
+    img[stable_built] = (55, 55, 65)     # dark grey
+
+    # Change classes (vivid)
+    veg_to_built  = (cls_t1 == VEGETATION) & (cls_t2 == BUILT_UP)
+    veg_to_bare   = (cls_t1 == VEGETATION) & (cls_t2 == BARE_SOIL)
+    bare_to_built = (cls_t1 == BARE_SOIL)  & (cls_t2 == BUILT_UP)
+    built_to_veg  = (cls_t1 == BUILT_UP)   & (cls_t2 == VEGETATION)
+
+    img[veg_to_built]  = (239, 35,  35)   # bright red
+    img[bare_to_built] = (245, 130, 20)   # orange
+    img[veg_to_bare]   = (230, 210, 30)   # yellow
+    img[built_to_veg]  = (30,  210, 150)  # teal
+
     Image.fromarray(img).save(out_path)
 
 
@@ -261,7 +304,9 @@ def analyze_project(project_id, current_date=None, run_ml=False):
     weighted = (veg_to_built * 1.0 + bare_to_built * 1.0 + veg_to_bare * 0.5)
     satellite_actual_pct = round(min(weighted / total_px * 100.0 * 2.0, 100.0), 2)
 
-    # Visual outputs
+    # Visual outputs — always generate RGB composites + analysis layers
+    _rgb_to_png(bands_t1, CACHE_DIR / f"{project_id}_rgb_baseline.png")
+    _rgb_to_png(bands_t2, CACHE_DIR / f"{project_id}_rgb_current.png")
     _ndvi_to_png(idx_t1["ndvi"], CACHE_DIR / f"{project_id}_ndvi_baseline.png")
     _ndvi_to_png(idx_t2["ndvi"], CACHE_DIR / f"{project_id}_ndvi_current.png")
     _class_to_png(cls_t1, CACHE_DIR / f"{project_id}_landcover_baseline.png")
@@ -335,6 +380,8 @@ def analyze_project(project_id, current_date=None, run_ml=False):
             f"between {baseline.datetime.date().isoformat()} and {current.datetime.date().isoformat()}."
         ),
         "images": {
+            "rgb_baseline":         f"/sat/{project_id}_rgb_baseline.png",
+            "rgb_current":          f"/sat/{project_id}_rgb_current.png",
             "ndvi_baseline":        f"/sat/{project_id}_ndvi_baseline.png",
             "ndvi_current":         f"/sat/{project_id}_ndvi_current.png",
             "landcover_baseline":   f"/sat/{project_id}_landcover_baseline.png",
