@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Satellite, FileText, Shield, SearchCode, ShieldCheck, ExternalLink, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { Satellite, FileText, Shield, SearchCode, ShieldCheck, ExternalLink, AlertTriangle, CheckCircle2, Gavel } from "lucide-react";
 import { GovernanceEventsProvider } from "@/lib/governanceEvents";
 import { MountedTab } from "@/components/MountedTab";
 import { ProjectsRail } from "@/components/ProjectsRail";
@@ -10,9 +10,11 @@ import { DPRValidator } from "@/components/DPRValidator";
 import { SiteGuard } from "@/components/SiteGuard";
 import { TruthLens } from "@/components/TruthLens";
 import { ContractorTrust } from "@/components/ContractorTrust";
+import { TenderRegistry } from "@/components/TenderRegistry";
 import { fetchAlerts, SatelliteAlert } from "@/lib/api";
 
 type Tab = "satellite" | "dpr" | "ppe" | "forensics" | "governance";
+type Mode = "projects" | "tenders";
 
 const TABS: { key: Tab; label: string; icon: typeof Satellite; hint: string }[] = [
   { key: "satellite", label: "Satellite", icon: Satellite, hint: "Sentinel-2 change detection" },
@@ -32,6 +34,7 @@ const STATUS_TONE: Record<string, { chip: string; label: string }> = {
 };
 
 export default function Home() {
+  const [mode, setMode] = useState<Mode>("projects");
   const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("satellite");
   const [alerts, setAlerts] = useState<SatelliteAlert[]>([]);
@@ -52,7 +55,29 @@ export default function Home() {
 
   return (
     <GovernanceEventsProvider>
-      <div className="flex min-h-screen">
+      <div className="flex min-h-screen flex-col">
+        {/* Top mode toggle bar */}
+        <div className="flex items-center gap-1 px-4 py-2 border-b border-[color:var(--border)] bg-[color:var(--surface)] shrink-0">
+          <button
+            onClick={() => setMode("projects")}
+            className={`tab inline-flex items-center gap-2 text-[12px] ${mode === "projects" ? "tab-active" : ""}`}
+          >
+            <Satellite className="w-3.5 h-3.5" />
+            Projects
+          </button>
+          <button
+            onClick={() => setMode("tenders")}
+            className={`tab inline-flex items-center gap-2 text-[12px] ${mode === "tenders" ? "tab-active" : ""}`}
+          >
+            <Gavel className="w-3.5 h-3.5" />
+            Tender Registry
+          </button>
+        </div>
+
+        {mode === "tenders" ? (
+          <TenderRegistry />
+        ) : (
+          <div className="flex flex-1 min-h-0">
         <ProjectsRail selected={selected} onSelect={setSelected} />
 
         <main className="flex-1 flex flex-col min-w-0">
@@ -99,6 +124,8 @@ export default function Home() {
             </div>
           )}
         </main>
+          </div>
+        )}
       </div>
     </GovernanceEventsProvider>
   );

@@ -41,10 +41,18 @@
   },
   "construction_activity_pct": 15.08,
   "satellite_actual_pct": 26.86,
-  "reported_progress_pct": null,
-  "discrepancy_pct": null,
-  "status": "AWAITING_DPR",
-  "dpr_record": null,
+  "reported_progress_pct": 42.0,
+  "discrepancy_pct": 15.14,
+  "status": "LAG_WARNING",
+  "dpr_record": {
+    "project_id": "PRJ-NMA",
+    "reported_progress_pct": 42.0,
+    "source": "CIDCO_April2026_NMA_Progress.pdf",
+    "source_url": null,
+    "reported_date": "2026-06-02",
+    "ingested_at": "2026-06-02T12:21:15.482319+00:00",
+    "raw_excerpt": "- Overall Physical Progress: 42%"
+  },
   "ml_change_detection": null,
   "confidence": 0.953,
   "evidence": "Sentinel-2 multi-index classification: 8394 px built-up emergence, 2346 px vegetation cleared, 845 px reverted, between 2020-12-18 and 2026-05-11.",
@@ -57,5 +65,5 @@
   },
   "data_source": "Sentinel-2 L2A via element84 earth-search STAC",
   "method": "Multi-index land-cover classification (NDVI/NDBI/NDWI/BSI) + bi-temporal transition analysis",
-  "scanned_at": "2026-06-02T11:25:37.626268+00:00"
+  "scanned_at": "2026-06-02T12:22:36.094566+00:00"
 }

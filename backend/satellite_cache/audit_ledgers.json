@@ -11,6 +11,13 @@
         "description": "YOLO-v8 PPE scan on Site-Block-4A detected 3 workers without hardhats on active elevated section. Violation under CPWD Safety Code Clause 7.2.",
         "severity": "MODERATE",
         "recommended_action": "ISSUE_SHOW_CAUSE_NOTICE"
+      },
+      {
+        "type": "SAFETY_VIOLATION",
+        "severity": "CRITICAL",
+        "date": "2026-06-04",
+        "description": "YOLO-detected PPE violation: NO-Safety Vest at site 'Navi Mumbai International Airport'",
+        "recommended_action": "ESCALATE_PHYSICAL_AUDIT"
       }
     ],
     "timeline": [
@@ -55,10 +62,17 @@
         "deduction": -10,
         "severity": "MODERATE",
         "balance_after": 90
+      },
+      {
+        "date": "2026-06-04",
+        "type": "SAFETY_VIOLATION",
+        "description": "YOLO-detected PPE violation: NO-Safety Vest at site 'Navi Mumbai International Airport'",
+        "deduction": -10,
+        "severity": "CRITICAL",
+        "balance_after": 80
       }
     ]
   },
-
   "PRJ-DHL": {
     "project_name": "Dholera Smart City Activation Area",
     "contractor": "DICDL",
@@ -118,7 +132,6 @@
       }
     ]
   },
-
   "PRJ-DME": {
     "project_name": "Delhi-Mumbai Expressway (Sohna Segment)",
     "contractor": "L&T / NHAI",

@@ -104,6 +104,59 @@ export type NcriData = {
   timeline: NcriTimelineEntry[];
 };
 
+// ── Bidding / Tender Types ───────────────────────────────────────────────────
+
+export type Tender = {
+  tender_id: string;
+  project_name: string;
+  location: string;
+  estimated_value_cr: number;
+  min_ncri_required: number;
+  deadline: string;
+  description: string;
+  status: "OPEN" | "CLOSED" | "AWARDED";
+  awarded_to: string | null;
+  awarded_contractor_name?: string;
+  awarded_bid_cr?: number;
+  created_at: string;
+  bid_count?: number;
+};
+
+export type Bid = {
+  bid_id: string;
+  tender_id: string;
+  contractor_id: string;
+  contractor_name: string;
+  bid_amount_cr: number;
+  ncri_score: number;
+  anomaly_score: number;
+  flags: string[];
+  eligibility: "ELIGIBLE" | "FLAGGED" | "REJECTED";
+  active_violation_count: number;
+  is_new_entity: boolean;
+  years_of_experience: number;
+  submitted_at: string;
+  rank?: string;
+};
+
+export type TenderRecommendation = {
+  recommended_contractor_id: string | null;
+  recommended_contractor_name: string | null;
+  recommended_bid_cr?: number;
+  recommended_ncri?: number;
+  reason: string;
+  risk_level: "LOW" | "MODERATE" | "HIGH" | "CRITICAL";
+  eligible_count: number;
+  flagged_count: number;
+  rejected_count: number;
+};
+
+export type TenderDetail = {
+  tender: Tender;
+  leaderboard: Bid[];
+  recommendation: TenderRecommendation;
+};
+
 // ── Fetch helpers ────────────────────────────────────────────────────────────
 
 export async function fetchProjects(): Promise<Record<string, Project>> {
@@ -129,3 +182,81 @@ export function assetUrl(path: string | null | undefined): string | null {
   if (path.startsWith("http")) return path;
   return `${API_BASE}${path}`;
 }
+
+export async function fetchTenders(): Promise<{ tenders: Tender[] }> {
+  const r = await fetch(`${API_BASE}/tenders`);
+  if (!r.ok) throw new Error(`fetchTenders: ${r.status}`);
+  return r.json();
+}
+
+export async function fetchTenderDetail(tenderId: string): Promise<TenderDetail> {
+  const r = await fetch(`${API_BASE}/tenders/${tenderId}`);
+  if (!r.ok) throw new Error(`fetchTenderDetail: ${r.status}`);
+  return r.json();
+}
+
+export async function awardTenderContract(tenderId: string, contractorId: string): Promise<unknown> {
+  const r = await fetch(`${API_BASE}/tenders/${tenderId}/award/${contractorId}`, { method: "POST" });
+  if (!r.ok) throw new Error(`awardContract: ${r.status}`);
+  return r.json();
+}
+
+export async function submitBid(
+  tenderId: string,
+  fields: {
+    contractor_id: string;
+    contractor_name: string;
+    bid_amount_cr: number;
+    is_new_entity: boolean;
+    years_of_experience: number;
+  }
+): Promise<Bid> {
+  const form = new FormData();
+  form.append("contractor_id", fields.contractor_id);
+  form.append("contractor_name", fields.contractor_name);
+  form.append("bid_amount_cr", String(fields.bid_amount_cr));
+  form.append("is_new_entity", String(fields.is_new_entity));
+  form.append("years_of_experience", String(fields.years_of_experience));
+  const r = await fetch(`${API_BASE}/tenders/${tenderId}/bid`, { method: "POST", body: form });
+  if (!r.ok) {
+    const err = await r.json().catch(() => ({}));
+    throw new Error((err as { detail?: string }).detail || `submitBid: ${r.status}`);
+  }
+  return r.json();
+}
+
+// ── GSTIN Verification ──────────────────────────────────────────────────────
+
+export interface GstinVerification {
+  gstin: string;
+  format_valid: boolean;
+  checksum_valid: boolean;
+  live_verified: boolean;
+  company_name: string | null;
+  trade_name: string | null;
+  gst_status: string | null;
+  state: string | null;
+  entity_type: string | null;
+  pan: string | null;
+  registration_date: string | null;
+  ncri: {
+    found: boolean;
+    ncri_score: number | null;
+    violation_count: number;
+    project_id?: string;
+    project_name?: string;
+  };
+  risk_flags: string[];
+  trust_level: "HIGH" | "MEDIUM" | "LOW" | "REJECTED";
+  trust_reason: string;
+  source?: string;
+}
+
+export async function verifyGstin(gstin: string): Promise<GstinVerification> {
+  const form = new FormData();
+  form.append("gstin", gstin.trim().toUpperCase());
+  const r = await fetch(`${API_BASE}/verify-gstin`, { method: "POST", body: form });
+  if (!r.ok) throw new Error(`verifyGstin: ${r.status}`);
+  return r.json();
+}
+

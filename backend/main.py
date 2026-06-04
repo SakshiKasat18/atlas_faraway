@@ -1,8 +1,9 @@
+import datetime
 import json
 import os
 import shutil
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import requests
 from dotenv import load_dotenv
@@ -43,6 +44,17 @@ from satellite import (
     get_satellite_alerts,
     save_dpr_record,
 )
+from bidding_engine import (
+    create_tender,
+    list_tenders,
+    get_tender,
+    submit_bid,
+    get_leaderboard,
+    award_contract,
+    get_recommendation,
+    seed_demo_data,
+)
+from gstin_verifier import verify_contractor
 
 VIOLATION_LABELS = {"NO-Safety Vest", "NO-Hardhat", "NO-Mask"}
 PPE_CONF_THRESHOLD = 0.40
@@ -62,6 +74,9 @@ app.add_middleware(
 )
 
 PPE_MODEL = YOLO(str(PPE_WEIGHTS))
+
+# Seed bidding demo data on startup (no-op if already seeded)
+seed_demo_data()
 
 
 def _load_ledger() -> dict:
@@ -540,6 +555,169 @@ async def issue_advisory(project_id: str):
         if 'res' in locals():
             print(res.text)
         raise HTTPException(status_code=500, detail="Failed to send advisory")
+
+
+# ---------------------------------------------------------------------------
+# Bidding / Tender Endpoints
+# ---------------------------------------------------------------------------
+
+@app.get("/tenders")
+async def api_list_tenders():
+    """List all tenders with bid counts."""
+    return {"tenders": list_tenders()}
+
+
+@app.post("/tenders")
+async def api_create_tender(
+    project_name: str = Form(...),
+    location: str = Form(...),
+    estimated_value_cr: float = Form(...),
+    min_ncri_required: int = Form(60),
+    deadline: str = Form(...),
+    description: str = Form(""),
+):
+    tender = create_tender(
+        project_name=project_name,
+        location=location,
+        estimated_value_cr=estimated_value_cr,
+        min_ncri_required=min_ncri_required,
+        deadline=deadline,
+        description=description,
+    )
+    return tender
+
+
+@app.get("/tenders/{tender_id}")
+async def api_get_tender(tender_id: str):
+    tender = get_tender(tender_id)
+    if not tender:
+        raise HTTPException(status_code=404, detail=f"Tender {tender_id} not found")
+    leaderboard = get_leaderboard(tender_id)
+    recommendation = get_recommendation(tender_id)
+    return {
+        "tender": tender,
+        "leaderboard": leaderboard,
+        "recommendation": recommendation,
+    }
+
+
+@app.post("/tenders/{tender_id}/bid")
+async def api_submit_bid(
+    tender_id: str,
+    contractor_id: str = Form(...),
+    contractor_name: str = Form(...),
+    bid_amount_cr: float = Form(...),
+    is_new_entity: bool = Form(False),
+    years_of_experience: int = Form(5),
+):
+    tender = get_tender(tender_id)
+    if not tender:
+        raise HTTPException(status_code=404, detail=f"Tender {tender_id} not found")
+
+    # Auto-fetch NCRI from ledger if project is registered
+    ledger = _load_ledger()
+    # Try to find a matching project by contractor name
+    ncri_score = 100
+    active_violation_count = 0
+    for pid, pdata in ledger.items():
+        if pdata.get("contractor", "").lower() in contractor_name.lower() or \
+           contractor_name.lower() in pdata.get("contractor", "").lower():
+            violations = pdata.get("active_violations", [])
+            from ncri_engine import calculate_ncri_score
+            ncri_score = calculate_ncri_score(violations)
+            active_violation_count = len(violations)
+            break
+
+    try:
+        bid = submit_bid(
+            tender_id=tender_id,
+            contractor_id=contractor_id,
+            contractor_name=contractor_name,
+            bid_amount_cr=bid_amount_cr,
+            ncri_score=ncri_score,
+            active_violation_count=active_violation_count,
+            is_new_entity=is_new_entity,
+            years_of_experience=years_of_experience,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    return bid
+
+
+@app.post("/tenders/{tender_id}/award/{contractor_id}")
+async def api_award_contract(tender_id: str, contractor_id: str):
+    tender = get_tender(tender_id)
+    if not tender:
+        raise HTTPException(status_code=404, detail=f"Tender {tender_id} not found")
+    try:
+        result = award_contract(tender_id, contractor_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    # Send WhatsApp notification if Twilio is configured
+    account_sid = os.environ.get("TWILIO_ACCOUNT_SID")
+    auth_token = os.environ.get("TWILIO_AUTH_TOKEN")
+    from_number = os.environ.get("TWILIO_WHATSAPP_FROM")
+    to_number = os.environ.get("TWILIO_WHATSAPP_TO")
+
+    if all([account_sid, auth_token, from_number, to_number]):
+        msg = (
+            f"*[InfraAI TENDER AWARD]*\n\n"
+            f"*Tender:* {tender['project_name']}\n"
+            f"*Awarded To:* {result['awarded_contractor_name']}\n"
+            f"*Contract Value:* Rs. {result['awarded_bid_cr']} Cr\n"
+            f"*Contractor NCRI:* {result['winning_ncri']}/100\n\n"
+            f"Contract has been formally awarded via InfraAI Governance Platform."
+        )
+        try:
+            url = f"https://api.twilio.com/2010-04-01/Accounts/{account_sid}/Messages.json"
+            requests.post(url, data={"From": from_number, "To": to_number, "Body": msg},
+                         auth=(account_sid, auth_token))
+        except Exception:
+            pass
+
+    return result
+
+
+@app.get("/tenders/{tender_id}/recommendation")
+async def api_get_recommendation(tender_id: str):
+    tender = get_tender(tender_id)
+    if not tender:
+        raise HTTPException(status_code=404, detail=f"Tender {tender_id} not found")
+    return get_recommendation(tender_id)
+
+
+
+# ---------------------------------------------------------------------------
+# Contractor GSTIN Verification
+# ---------------------------------------------------------------------------
+
+@app.post("/verify-gstin")
+async def api_verify_gstin(gstin: str = Form(...)):
+    """
+    Full GSTIN verification pipeline:
+    1. Format + cryptographic checksum validation (offline, instant)
+    2. Embedded data extraction: state code, PAN, entity type
+    3. Live government registry lookup (best-effort, 6s timeout)
+    4. InfraAI NCRI ledger cross-reference
+    5. Trust level assignment: HIGH / MEDIUM / LOW / REJECTED
+
+    The `company_name` in the response comes from the government registry,
+    NOT from what the contractor typed. This prevents fake company names.
+    """
+    return verify_contractor(gstin)
+
+
+@app.get("/verify-gstin/format/{gstin}")
+async def api_validate_gstin_format(gstin: str):
+    """
+    Instant client-side-style format + checksum validation only.
+    No network call — runs in < 1ms.
+    Used for real-time validation as the user types.
+    """
+    from gstin_verifier import validate_gstin_format
+    return validate_gstin_format(gstin)
 
 
 if __name__ == "__main__":

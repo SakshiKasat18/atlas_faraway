@@ -13,11 +13,11 @@
     28.26
   ],
   "baseline_date": "2020-12-25",
-  "current_date": "2026-05-15",
+  "current_date": "2026-05-28",
   "baseline_scene_id": "S2B_43RFM_20201225_1_L2A",
-  "current_scene_id": "S2A_43RFM_20260515_0_L2A",
+  "current_scene_id": "S2B_43RFM_20260528_0_L2A",
   "baseline_cloud_cover": 1.960743,
-  "current_cloud_cover": 0.000531,
+  "current_cloud_cover": 0.000501,
   "landcover_baseline_pct": {
     "water": 0.0,
     "vegetation": 55.47,
@@ -27,35 +27,35 @@
   },
   "landcover_current_pct": {
     "water": 0.0,
-    "vegetation": 47.98,
-    "bare_soil": 10.39,
-    "built_up": 40.63,
-    "other": 1.01
+    "vegetation": 33.79,
+    "bare_soil": 11.2,
+    "built_up": 54.18,
+    "other": 0.84
   },
   "transitions_px": {
-    "vegetation_to_built_up": 17674,
-    "vegetation_to_bare_soil": 4660,
-    "bare_soil_to_built_up": 7285,
-    "built_up_to_vegetation": 7394,
+    "vegetation_to_built_up": 21878,
+    "vegetation_to_bare_soil": 7401,
+    "bare_soil_to_built_up": 11201,
+    "built_up_to_vegetation": 2690,
     "total_aoi_px": 112351
   },
-  "construction_activity_pct": 26.36,
-  "satellite_actual_pct": 48.58,
-  "reported_progress_pct": 100.0,
-  "discrepancy_pct": 51.42,
-  "status": "GHOST_ALERT",
+  "construction_activity_pct": 36.03,
+  "satellite_actual_pct": 65.47,
+  "reported_progress_pct": 78.0,
+  "discrepancy_pct": 12.53,
+  "status": "NORMAL",
   "dpr_record": {
     "project_id": "PRJ-DME",
-    "reported_progress_pct": 100.0,
-    "source": "NHAI Monthly Progress Report (Delhi-Mumbai Expressway, March 2023, Haryana Pkg 1 Sohna section)",
-    "source_url": "https://nhai.gov.in/nhai/sites/default/files/mix_file/Delhi-Mumbai-Award-Status-Mar-23_v1.pdf",
-    "reported_date": "2023-03-31",
-    "ingested_at": "2026-05-16T06:36:35.340796+00:00",
-    "raw_excerpt": "Haryana Pkg 1 0.000 18.460 18 Completed 05-Mar-19 13-Sep-19 Completed APCO Infratech 100%"
+    "reported_progress_pct": 78.0,
+    "source": "NHAI_March2026_DME_Progress.pdf",
+    "source_url": null,
+    "reported_date": "2026-06-02",
+    "ingested_at": "2026-06-02T12:32:07.325543+00:00",
+    "raw_excerpt": "- Cumulative Financial Progress: 78%"
   },
   "ml_change_detection": null,
   "confidence": 0.99,
-  "evidence": "Sentinel-2 multi-index classification: 24959 px built-up emergence, 4660 px vegetation cleared, 7394 px reverted, between 2020-12-25 and 2026-05-15.",
+  "evidence": "Sentinel-2 multi-index classification: 33079 px built-up emergence, 7401 px vegetation cleared, 2690 px reverted, between 2020-12-25 and 2026-05-28.",
   "images": {
     "ndvi_baseline": "/sat/PRJ-DME_ndvi_baseline.png",
     "ndvi_current": "/sat/PRJ-DME_ndvi_current.png",
@@ -65,5 +65,5 @@
   },
   "data_source": "Sentinel-2 L2A via element84 earth-search STAC",
   "method": "Multi-index land-cover classification (NDVI/NDBI/NDWI/BSI) + bi-temporal transition analysis",
-  "scanned_at": "2026-05-16T07:02:39.505084+00:00"
+  "scanned_at": "2026-06-02T12:33:43.968857+00:00"
 }

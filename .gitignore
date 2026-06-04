@@ -44,3 +44,4 @@ temp_ela.jpg
 # Satellite cache — commit JSON + PNG so demo works offline
 !backend/satellite_cache/*.png
 !backend/satellite_cache/*.json
+backend/.env
