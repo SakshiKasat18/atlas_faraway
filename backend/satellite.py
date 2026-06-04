@@ -18,12 +18,28 @@ from satellite_quality import (
     multi_temporal_consistency,
     ndvi_seasonal_correction,
     season_mismatch_warning,
+    adjust_activity_for_temporal_confidence,
 )
 
 logger = logging.getLogger(__name__)
 
-STAC_URL = "https://earth-search.aws.element84.com/v1"
-COLLECTION = "sentinel-2-l2a"
+# ── Load configuration (all thresholds from satellite_config.json) ────────────
+_CONFIG_PATH = Path(__file__).parent / "satellite_config.json"
+
+def _load_cfg() -> dict:
+    with open(_CONFIG_PATH) as f:
+        return json.load(f)
+
+_CFG = _load_cfg()
+_stac_primary = _CFG["stac"]["primary_scene"]
+_stac_stack   = _CFG["stac"]["temporal_stack"]
+_lc_thresh    = _CFG["land_cover_thresholds"]
+_alert_thresh = _CFG["alert_thresholds"]
+_conf_cfg     = _CFG["confidence"]
+
+
+STAC_URL   = _CFG["stac"]["url"]
+COLLECTION = _CFG["stac"]["collection"]
 
 BASE_DIR = Path(__file__).parent
 CACHE_DIR = BASE_DIR / "satellite_cache"
@@ -79,7 +95,10 @@ def _bbox_in_src_crs(bbox_wgs84, src):
     return transform_bounds("EPSG:4326", src.crs, *bbox_wgs84, densify_pts=21)
 
 
-def _search_scene(bbox, target_date, days_window=90, max_cloud=15):
+def _search_scene(bbox, target_date, days_window=None, max_cloud=None):
+    days_window = days_window or _stac_primary["days_window"]
+    max_cloud   = max_cloud   or _stac_primary["max_cloud_pct"]
+    max_items   = _stac_primary["max_items"]
     client = Client.open(STAC_URL)
     target = datetime.fromisoformat(target_date).replace(tzinfo=timezone.utc)
     start = (target - timedelta(days=days_window)).date().isoformat()
@@ -89,7 +108,7 @@ def _search_scene(bbox, target_date, days_window=90, max_cloud=15):
         bbox=bbox,
         datetime=f"{start}/{end}",
         query={"eo:cloud_cover": {"lt": max_cloud}},
-        max_items=30,
+        max_items=max_items,
     )
     items = list(search.items())
     if not items:
@@ -98,24 +117,26 @@ def _search_scene(bbox, target_date, days_window=90, max_cloud=15):
     return items[0]
 
 
-def _search_temporal_stack(bbox, anchor_date_str: str, months_back: int = 5, max_cloud: int = 30) -> list:
-    """Fetch up to `months_back` cloud-free scenes leading up to anchor_date.
+def _search_temporal_stack(bbox, anchor_date_str: str, months_back: int = None, max_cloud: int = None) -> list:
+    """Fetch one scene per month going back `months_back` months from anchor_date.
 
-    Used for multi-temporal consistency: we look back over recent months and
-    collect one scene per month.  Accepts higher cloud cover (30%) than the
-    primary scene so we get enough observations even in cloudy seasons.
+    Parameters default to satellite_config.json → stac.temporal_stack.
+    Accepts higher cloud cover than the primary scene to maximise coverage.
     """
+    months_back = months_back or _stac_stack["months_back"]
+    max_cloud   = max_cloud   or _stac_stack["max_cloud_pct"]
+    max_items_s = _stac_stack["max_items_search"]
     client = Client.open(STAC_URL)
+
     anchor = datetime.fromisoformat(anchor_date_str).replace(tzinfo=timezone.utc)
     start  = (anchor - timedelta(days=30 * months_back)).date().isoformat()
     end    = anchor.date().isoformat()
-
     search = client.search(
         collections=[COLLECTION],
         bbox=bbox,
         datetime=f"{start}/{end}",
         query={"eo:cloud_cover": {"lt": max_cloud}},
-        max_items=50,
+        max_items=max_items_s,
     )
     items = list(search.items())
     if not items:
@@ -220,17 +241,17 @@ def _compute_indices(b):
 
 
 def _classify(idx):
+    """Multi-index land-cover classifier. Thresholds from satellite_config.json."""
     ndvi, ndbi, ndwi, bsi = idx["ndvi"], idx["ndbi"], idx["ndwi"], idx["bsi"]
     cls = np.full(ndvi.shape, OTHER, dtype=np.uint8)
-    # Order matters: water first (NDWI strongest), then veg, then built-up vs bare.
-    water_mask = ndwi > 0.20
-    veg_mask = (ndvi > 0.30) & ~water_mask
-    built_mask = (~water_mask) & (~veg_mask) & (ndbi > 0.0) & (ndvi < 0.25)
-    bare_mask = (~water_mask) & (~veg_mask) & (~built_mask) & ((bsi > 0.05) | (ndvi < 0.15))
+    water_mask = ndwi > _lc_thresh["ndwi_water"]
+    veg_mask   = (ndvi > _lc_thresh["ndvi_vegetation"]) & ~water_mask
+    built_mask = (~water_mask) & (~veg_mask) & (ndbi > _lc_thresh["ndbi_built_min"]) & (ndvi < _lc_thresh["ndvi_built_max"])
+    bare_mask  = (~water_mask) & (~veg_mask) & (~built_mask) & ((bsi > _lc_thresh["bsi_bare_min"]) | (ndvi < _lc_thresh["ndvi_bare_max"]))
     cls[water_mask] = WATER
-    cls[veg_mask] = VEGETATION
+    cls[veg_mask]   = VEGETATION
     cls[built_mask] = BUILT_UP
-    cls[bare_mask] = BARE_SOIL
+    cls[bare_mask]  = BARE_SOIL
     return cls
 
 
@@ -471,16 +492,20 @@ def analyze_project(project_id, current_date=None, run_ml=False):
 
     dpr = _load_dpr(project_id)
     if dpr:
-        reported   = dpr["reported_progress_pct"]
+        reported    = dpr["reported_progress_pct"]
         discrepancy = round(reported - satellite_actual_pct, 2)
-        # Tighten alert thresholds when temporal confidence is high (fewer false alarms)
-        ghost_thresh = 25 if (temporal_result and temporal_result.get("temporal_confidence", 0) > 0.6) else 30
-        lag_thresh   = 12 if (temporal_result and temporal_result.get("temporal_confidence", 0) > 0.6) else 15
+        high_conf   = bool(
+            temporal_result and
+            temporal_result.get("temporal_confidence", 0) > _alert_thresh["high_confidence_temporal_min"]
+        )
+        ghost_thresh = _alert_thresh["ghost_alert_pct_high_confidence"] if high_conf else _alert_thresh["ghost_alert_pct"]
+        lag_thresh   = _alert_thresh["lag_warning_pct_high_confidence"] if high_conf else _alert_thresh["lag_warning_pct"]
+        unrep_thresh = _alert_thresh["unreported_progress_pct"]
         if discrepancy > ghost_thresh:
             status = "GHOST_ALERT"
         elif discrepancy > lag_thresh:
             status = "LAG_WARNING"
-        elif discrepancy < -15:
+        elif discrepancy < unrep_thresh:
             status = "UNREPORTED_PROGRESS"
         else:
             status = "NORMAL"
@@ -511,13 +536,13 @@ def analyze_project(project_id, current_date=None, run_ml=False):
         raw_activity_pct=raw_satellite_actual_pct,
     )
 
-    # Compute confidence: cloud cover + temporal reliability
-    base_confidence = round(1.0 - min((cloud_baseline + cloud_current) / 200.0, 0.5), 3)
+    # Confidence: cloud cover + temporal reliability, penalised for season mismatch
+    max_cloud_pen   = _CFG["confidence"]["max_cloud_penalty_pct"]
+    season_penalty  = _CFG["seasonal_normalization"]["mismatch_confidence_penalty"]
+    base_confidence = round(1.0 - min((cloud_baseline + cloud_current) / max_cloud_pen, 0.5), 3)
     final_confidence = round((base_confidence + reliability) / 2.0, 3)
-
-    # Season mismatch degrades confidence
     if not season_info["season_matched"]:
-        final_confidence = round(final_confidence * 0.85, 3)
+        final_confidence = round(final_confidence * season_penalty, 3)
 
     result = {
         "id":                     project_id,
