@@ -1,4 +1,5 @@
 import json
+import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -9,6 +10,17 @@ from pystac_client import Client
 from rasterio.enums import Resampling
 from rasterio.warp import transform_bounds
 from rasterio.windows import from_bounds
+
+from satellite_quality import (
+    build_quality_block,
+    cloud_stats,
+    is_season_matched,
+    multi_temporal_consistency,
+    ndvi_seasonal_correction,
+    season_mismatch_warning,
+)
+
+logger = logging.getLogger(__name__)
 
 STAC_URL = "https://earth-search.aws.element84.com/v1"
 COLLECTION = "sentinel-2-l2a"
@@ -86,6 +98,45 @@ def _search_scene(bbox, target_date, days_window=90, max_cloud=15):
     return items[0]
 
 
+def _search_temporal_stack(bbox, anchor_date_str: str, months_back: int = 5, max_cloud: int = 30) -> list:
+    """Fetch up to `months_back` cloud-free scenes leading up to anchor_date.
+
+    Used for multi-temporal consistency: we look back over recent months and
+    collect one scene per month.  Accepts higher cloud cover (30%) than the
+    primary scene so we get enough observations even in cloudy seasons.
+    """
+    client = Client.open(STAC_URL)
+    anchor = datetime.fromisoformat(anchor_date_str).replace(tzinfo=timezone.utc)
+    start  = (anchor - timedelta(days=30 * months_back)).date().isoformat()
+    end    = anchor.date().isoformat()
+
+    search = client.search(
+        collections=[COLLECTION],
+        bbox=bbox,
+        datetime=f"{start}/{end}",
+        query={"eo:cloud_cover": {"lt": max_cloud}},
+        max_items=50,
+    )
+    items = list(search.items())
+    if not items:
+        return []
+
+    # De-duplicate: keep at most 1 scene per calendar month
+    seen_months: set = set()
+    stack = []
+    items.sort(key=lambda it: it.datetime, reverse=True)  # newest first
+    for it in items:
+        month_key = (it.datetime.year, it.datetime.month)
+        if month_key not in seen_months:
+            seen_months.add(month_key)
+            stack.append(it)
+        if len(stack) >= months_back:
+            break
+
+    logger.info("Temporal stack: %d scenes fetched for %s", len(stack), anchor_date_str)
+    return stack
+
+
 def _read_band(asset_href, bbox_wgs84, target_shape=None):
     with rasterio.open(asset_href) as src:
         src_bounds = _bbox_in_src_crs(bbox_wgs84, src)
@@ -106,26 +157,49 @@ def _read_band(asset_href, bbox_wgs84, target_shape=None):
 
 
 def _read_scene_bands(item, bbox):
-    # 10 m bands set the reference shape; 20 m bands (SWIR) are resampled.
+    """Read optical bands + SCL cloud mask for a Sentinel-2 L2A item."""
+    # 10 m bands set the reference shape; 20 m bands (SWIR, SCL) are resampled.
     with rasterio.open(item.assets["red"].href) as src:
         src_bounds = _bbox_in_src_crs(bbox, src)
         win = from_bounds(*src_bounds, transform=src.transform)
         ref_shape = (int(win.height), int(win.width))
-    red = _read_band(item.assets["red"].href, bbox)
-    nir = _read_band(item.assets["nir"].href, bbox)
-    blue = _read_band(item.assets["blue"].href, bbox)
+    red   = _read_band(item.assets["red"].href,   bbox)
+    nir   = _read_band(item.assets["nir"].href,   bbox)
+    blue  = _read_band(item.assets["blue"].href,  bbox)
     green = _read_band(item.assets["green"].href, bbox)
-    swir = _read_band(item.assets["swir16"].href, bbox, target_shape=ref_shape)
-    # Align shapes (in case windowed reads differ by 1 px)
+    swir  = _read_band(item.assets["swir16"].href, bbox, target_shape=ref_shape)
+
+    # SCL (Scene Classification Layer) — 20 m, resampled to 10 m ref_shape
+    scl_arr = None
+    if "scl" in item.assets:
+        try:
+            with rasterio.open(item.assets["scl"].href) as scl_src:
+                src_bounds_scl = _bbox_in_src_crs(bbox, scl_src)
+                win_scl = from_bounds(*src_bounds_scl, transform=scl_src.transform)
+                scl_arr = scl_src.read(
+                    1,
+                    window=win_scl,
+                    out_shape=ref_shape,
+                    resampling=Resampling.nearest,
+                    boundless=True,
+                    fill_value=0,
+                ).astype(np.uint8)
+        except Exception as exc:
+            logger.warning("Could not read SCL band: %s", exc)
+
+    # Align all band shapes
     h = min(red.shape[0], nir.shape[0], blue.shape[0], green.shape[0], swir.shape[0])
     w = min(red.shape[1], nir.shape[1], blue.shape[1], green.shape[1], swir.shape[1])
-    return {
-        "blue": blue[:h, :w],
+    bands = {
+        "blue":  blue[:h, :w],
         "green": green[:h, :w],
-        "red": red[:h, :w],
-        "nir": nir[:h, :w],
-        "swir": swir[:h, :w],
+        "red":   red[:h, :w],
+        "nir":   nir[:h, :w],
+        "swir":  swir[:h, :w],
     }
+    if scl_arr is not None:
+        bands["scl"] = scl_arr[:h, :w]
+    return bands
 
 
 def _safe_div(num, den):
@@ -282,29 +356,111 @@ def analyze_project(project_id, current_date=None, run_ml=False):
     bands_t2 = _read_scene_bands(current, bbox)
     h = min(bands_t1["red"].shape[0], bands_t2["red"].shape[0])
     w = min(bands_t1["red"].shape[1], bands_t2["red"].shape[1])
-    for k in bands_t1:
+    for k in list(bands_t1.keys()):
         bands_t1[k] = bands_t1[k][:h, :w]
+    for k in list(bands_t2.keys()):
         bands_t2[k] = bands_t2[k][:h, :w]
 
+    # ── Phase 1a: Cloud masking ───────────────────────────────────────────────
+    scl_t1 = bands_t1.pop("scl", None)
+    scl_t2 = bands_t2.pop("scl", None)
+    scl_stats_t1 = cloud_stats(scl_t1) if scl_t1 is not None else None
+    scl_stats_t2 = cloud_stats(scl_t2) if scl_t2 is not None else None
+    cloud_mask_t1 = scl_stats_t1["mask"] if scl_stats_t1 else None
+    cloud_mask_t2 = scl_stats_t2["mask"] if scl_stats_t2 else None
+
+    # ── Phase 1b: Seasonal normalization ─────────────────────────────────────
+    season_info = season_mismatch_warning(baseline.datetime, current.datetime)
+
+    # ── Phase 1c: Multi-temporal consistency stack ───────────────────────────
+    temporal_result = None
+    try:
+        temporal_items = _search_temporal_stack(
+            bbox,
+            anchor_date_str=current_date,
+            months_back=5,
+            max_cloud=30,
+        )
+        if len(temporal_items) > 1:
+            temporal_bands_list = []
+            temporal_scl_list   = []
+            for t_item in temporal_items:
+                try:
+                    t_bands = _read_scene_bands(t_item, bbox)
+                    t_scl   = t_bands.pop("scl", None)
+                    # Crop to common size
+                    th = min(t_bands["red"].shape[0], h)
+                    tw = min(t_bands["red"].shape[1], w)
+                    t_bands = {k: v[:th, :tw] for k, v in t_bands.items()}
+                    temporal_bands_list.append(t_bands)
+                    temporal_scl_list.append(t_scl[:th, :tw] if t_scl is not None else None)
+                except Exception as exc:
+                    logger.warning("Failed to read temporal scene %s: %s", t_item.id, exc)
+            if temporal_bands_list:
+                temporal_result = multi_temporal_consistency(
+                    baseline_bands=bands_t1,
+                    temporal_scenes_bands=temporal_bands_list,
+                    baseline_scl=scl_t1,
+                    temporal_scls=temporal_scl_list,
+                )
+    except Exception as exc:
+        logger.warning("Temporal stack fetch failed: %s", exc)
+
+    # ── Compute indices with cloud-masked NDVI for seasonal correction ────────
     idx_t1 = _compute_indices(bands_t1)
     idx_t2 = _compute_indices(bands_t2)
+
+    # Apply seasonal correction to NDVI before classification
+    ndvi_t1_corrected, ndvi_t2_corrected = ndvi_seasonal_correction(
+        idx_t1["ndvi"], idx_t2["ndvi"], season_info["season_matched"]
+    )
+    idx_t1["ndvi"] = ndvi_t1_corrected
+    idx_t2["ndvi"] = ndvi_t2_corrected
+
     cls_t1 = _classify(idx_t1)
     cls_t2 = _classify(idx_t2)
 
-    veg_to_built = float(np.sum((cls_t1 == VEGETATION) & (cls_t2 == BUILT_UP)))
-    veg_to_bare = float(np.sum((cls_t1 == VEGETATION) & (cls_t2 == BARE_SOIL)))
-    bare_to_built = float(np.sum((cls_t1 == BARE_SOIL) & (cls_t2 == BUILT_UP)))
-    built_to_veg = float(np.sum((cls_t1 == BUILT_UP) & (cls_t2 == VEGETATION)))
-    total_px = float(cls_t1.size)
+    # Apply cloud mask to classification: masked pixels → class OTHER (no data)
+    if cloud_mask_t1 is not None:
+        cm1 = cloud_mask_t1[:cls_t1.shape[0], :cls_t1.shape[1]]
+        cls_t1[~cm1] = OTHER
+    if cloud_mask_t2 is not None:
+        cm2 = cloud_mask_t2[:cls_t2.shape[0], :cls_t2.shape[1]]
+        cls_t2[~cm2] = OTHER
+
+    # Exclude OTHER (cloud/no-data) pixels from transition counts
+    valid_mask = (cls_t1 != OTHER) & (cls_t2 != OTHER)
+
+    veg_to_built  = float(np.sum((cls_t1 == VEGETATION) & (cls_t2 == BUILT_UP)  & valid_mask))
+    veg_to_bare   = float(np.sum((cls_t1 == VEGETATION) & (cls_t2 == BARE_SOIL) & valid_mask))
+    bare_to_built = float(np.sum((cls_t1 == BARE_SOIL)  & (cls_t2 == BUILT_UP)  & valid_mask))
+    built_to_veg  = float(np.sum((cls_t1 == BUILT_UP)   & (cls_t2 == VEGETATION)& valid_mask))
+    total_px      = float(valid_mask.sum())  # only valid (non-cloudy) pixels
 
     construction_activity_pct = round(
-        (veg_to_built + veg_to_bare + bare_to_built) / total_px * 100.0, 2
+        (veg_to_built + veg_to_bare + bare_to_built) / max(total_px, 1) * 100.0, 2
     )
-    # Satellite-actual progress = built-up emergence weighted heavily, then bare-from-veg
     weighted = (veg_to_built * 1.0 + bare_to_built * 1.0 + veg_to_bare * 0.5)
-    satellite_actual_pct = round(min(weighted / total_px * 100.0 * 2.0, 100.0), 2)
+    raw_satellite_actual_pct = round(min(weighted / max(total_px, 1) * 100.0 * 2.0, 100.0), 2)
 
-    # Visual outputs — always generate RGB composites + analysis layers
+    # ── Apply temporal confidence scaling ────────────────────────────────────
+    if temporal_result and temporal_result["usable_scene_count"] > 1:
+        from satellite_quality import adjust_activity_for_temporal_confidence
+        construction_activity_pct, _ = adjust_activity_for_temporal_confidence(
+            construction_activity_pct,
+            temporal_result["temporal_confidence"],
+            temporal_result["usable_scene_count"],
+        )
+        satellite_actual_pct, reliability = adjust_activity_for_temporal_confidence(
+            raw_satellite_actual_pct,
+            temporal_result["temporal_confidence"],
+            temporal_result["usable_scene_count"],
+        )
+    else:
+        satellite_actual_pct = raw_satellite_actual_pct
+        reliability = 0.5
+
+    # Visual outputs
     _rgb_to_png(bands_t1, CACHE_DIR / f"{project_id}_rgb_baseline.png")
     _rgb_to_png(bands_t2, CACHE_DIR / f"{project_id}_rgb_current.png")
     _ndvi_to_png(idx_t1["ndvi"], CACHE_DIR / f"{project_id}_ndvi_baseline.png")
@@ -315,11 +471,14 @@ def analyze_project(project_id, current_date=None, run_ml=False):
 
     dpr = _load_dpr(project_id)
     if dpr:
-        reported = dpr["reported_progress_pct"]
+        reported   = dpr["reported_progress_pct"]
         discrepancy = round(reported - satellite_actual_pct, 2)
-        if discrepancy > 30:
+        # Tighten alert thresholds when temporal confidence is high (fewer false alarms)
+        ghost_thresh = 25 if (temporal_result and temporal_result.get("temporal_confidence", 0) > 0.6) else 30
+        lag_thresh   = 12 if (temporal_result and temporal_result.get("temporal_confidence", 0) > 0.6) else 15
+        if discrepancy > ghost_thresh:
             status = "GHOST_ALERT"
-        elif discrepancy > 15:
+        elif discrepancy > lag_thresh:
             status = "LAG_WARNING"
         elif discrepancy < -15:
             status = "UNREPORTED_PROGRESS"
@@ -327,10 +486,10 @@ def analyze_project(project_id, current_date=None, run_ml=False):
             status = "NORMAL"
         dpr_block = dpr
     else:
-        reported = None
+        reported    = None
         discrepancy = None
-        status = "AWAITING_DPR"
-        dpr_block = None
+        status      = "AWAITING_DPR"
+        dpr_block   = None
 
     ml_block = None
     if run_ml:
@@ -341,55 +500,76 @@ def analyze_project(project_id, current_date=None, run_ml=False):
             ml_block = {"error": f"ML pass failed: {e}"}
 
     cloud_baseline = baseline.properties.get("eo:cloud_cover", 0)
-    cloud_current = current.properties.get("eo:cloud_cover", 0)
+    cloud_current  = current.properties.get("eo:cloud_cover", 0)
+
+    # ── Quality block (Phase 1 outputs) ──────────────────────────────────────
+    quality_block = build_quality_block(
+        baseline_scl_stats=scl_stats_t1,
+        current_scl_stats=scl_stats_t2,
+        temporal_result=temporal_result,
+        season_info=season_info,
+        raw_activity_pct=raw_satellite_actual_pct,
+    )
+
+    # Compute confidence: cloud cover + temporal reliability
+    base_confidence = round(1.0 - min((cloud_baseline + cloud_current) / 200.0, 0.5), 3)
+    final_confidence = round((base_confidence + reliability) / 2.0, 3)
+
+    # Season mismatch degrades confidence
+    if not season_info["season_matched"]:
+        final_confidence = round(final_confidence * 0.85, 3)
 
     result = {
-        "id": project_id,
-        "project": p["name"],
-        "contractor": p["contractor"],
-        "location": p["location"],
-        "bbox": bbox,
-        "baseline_date": baseline.datetime.date().isoformat(),
-        "current_date": current.datetime.date().isoformat(),
-        "baseline_scene_id": baseline.id,
-        "current_scene_id": current.id,
-        "baseline_cloud_cover": cloud_baseline,
-        "current_cloud_cover": cloud_current,
+        "id":                     project_id,
+        "project":                p["name"],
+        "contractor":             p["contractor"],
+        "location":               p["location"],
+        "bbox":                   bbox,
+        "baseline_date":          baseline.datetime.date().isoformat(),
+        "current_date":           current.datetime.date().isoformat(),
+        "baseline_scene_id":      baseline.id,
+        "current_scene_id":       current.id,
+        "baseline_cloud_cover":   cloud_baseline,
+        "current_cloud_cover":    cloud_current,
         "landcover_baseline_pct": _class_fractions(cls_t1),
-        "landcover_current_pct": _class_fractions(cls_t2),
+        "landcover_current_pct":  _class_fractions(cls_t2),
         "transitions_px": {
-            "vegetation_to_built_up": int(veg_to_built),
+            "vegetation_to_built_up":  int(veg_to_built),
             "vegetation_to_bare_soil": int(veg_to_bare),
-            "bare_soil_to_built_up": int(bare_to_built),
-            "built_up_to_vegetation": int(built_to_veg),
-            "total_aoi_px": int(total_px),
+            "bare_soil_to_built_up":   int(bare_to_built),
+            "built_up_to_vegetation":  int(built_to_veg),
+            "total_aoi_px":            int(total_px),
         },
         "construction_activity_pct": construction_activity_pct,
-        "satellite_actual_pct": satellite_actual_pct,
-        "reported_progress_pct": reported,
-        "discrepancy_pct": discrepancy,
-        "status": status,
-        "dpr_record": dpr_block,
-        "ml_change_detection": ml_block,
-        "confidence": round(1.0 - min((cloud_baseline + cloud_current) / 200.0, 0.5), 3),
+        "satellite_actual_pct":      satellite_actual_pct,
+        "reported_progress_pct":     reported,
+        "discrepancy_pct":           discrepancy,
+        "status":                    status,
+        "dpr_record":                dpr_block,
+        "ml_change_detection":       ml_block,
+        "confidence":                final_confidence,
+        "quality":                   quality_block,
         "evidence": (
-            f"Sentinel-2 multi-index classification: "
+            f"Sentinel-2 multi-index classification (cloud-masked, "
+            f"{'season-corrected, ' if not season_info['season_matched'] else ''}"
+            f"{temporal_result['usable_scene_count'] if temporal_result else 1} temporal scenes): "
             f"{int(veg_to_built + bare_to_built)} px built-up emergence, "
             f"{int(veg_to_bare)} px vegetation cleared, "
             f"{int(built_to_veg)} px reverted, "
             f"between {baseline.datetime.date().isoformat()} and {current.datetime.date().isoformat()}."
+            + (f" ⚠ {season_info['warning']}" if season_info.get('warning') else "")
         ),
         "images": {
-            "rgb_baseline":         f"/sat/{project_id}_rgb_baseline.png",
-            "rgb_current":          f"/sat/{project_id}_rgb_current.png",
-            "ndvi_baseline":        f"/sat/{project_id}_ndvi_baseline.png",
-            "ndvi_current":         f"/sat/{project_id}_ndvi_current.png",
-            "landcover_baseline":   f"/sat/{project_id}_landcover_baseline.png",
-            "landcover_current":    f"/sat/{project_id}_landcover_current.png",
-            "transitions":          f"/sat/{project_id}_transitions.png",
+            "rgb_baseline":       f"/sat/{project_id}_rgb_baseline.png",
+            "rgb_current":        f"/sat/{project_id}_rgb_current.png",
+            "ndvi_baseline":      f"/sat/{project_id}_ndvi_baseline.png",
+            "ndvi_current":       f"/sat/{project_id}_ndvi_current.png",
+            "landcover_baseline": f"/sat/{project_id}_landcover_baseline.png",
+            "landcover_current":  f"/sat/{project_id}_landcover_current.png",
+            "transitions":        f"/sat/{project_id}_transitions.png",
         },
         "data_source": "Sentinel-2 L2A via element84 earth-search STAC",
-        "method": "Multi-index land-cover classification (NDVI/NDBI/NDWI/BSI) + bi-temporal transition analysis",
+        "method": "Multi-index land-cover classification (NDVI/NDBI/NDWI/BSI) + bi-temporal transition analysis [Phase 1: cloud-masked, multi-temporal, season-normalised]",
         "scanned_at": datetime.now(timezone.utc).isoformat(),
     }
 

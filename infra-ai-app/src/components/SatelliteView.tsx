@@ -390,6 +390,44 @@ export function SatelliteView({ projectId }: Props) {
             </div>
           </div>
 
+          {/* Phase 1 quality badges */}
+          {data.quality && (
+            <div className="mt-3 pt-3 border-t border-white/5 flex flex-wrap gap-2">
+              {/* Cloud masking badge */}
+              {data.quality.cloud_mask && !data.quality.cloud_mask.note && (
+                <span className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                  (data.quality.cloud_mask.current_pct_masked ?? 0) < 10
+                    ? "bg-green-500/15 text-green-400"
+                    : (data.quality.cloud_mask.current_pct_masked ?? 0) < 30
+                    ? "bg-amber-500/15 text-amber-400"
+                    : "bg-red-500/15 text-red-400"
+                }`}>
+                  ☁ {data.quality.cloud_mask.current_pct_masked ?? 0}% cloud masked
+                </span>
+              )}
+              {/* Temporal consistency badge */}
+              {data.quality.temporal_consistency?.confidence != null ? (
+                <span className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                  data.quality.temporal_consistency.confidence >= 0.6
+                    ? "bg-green-500/15 text-green-400"
+                    : "bg-amber-500/15 text-amber-400"
+                }`}>
+                  🕒 {data.quality.temporal_consistency.scenes_usable} scenes · {Math.round((data.quality.temporal_consistency.confidence ?? 0) * 100)}% consistent
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[color:var(--surface-2)] text-[color:var(--muted)]">
+                  🕒 Single-scene (no temporal check)
+                </span>
+              )}
+              {/* Season badge */}
+              {data.quality.seasonal_normalization && (
+                data.quality.seasonal_normalization.season_matched
+                  ? <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-green-500/15 text-green-400">🌤 Same season</span>
+                  : <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400" title={data.quality.seasonal_normalization.warning ?? ""}>⚠ Season corrected</span>
+              )}
+            </div>
+          )}
+
           {/* One-line evidence */}
           {data.evidence && (
             <p className="mt-3 text-[11px] text-[color:var(--muted)] leading-relaxed border-t border-white/5 pt-3">

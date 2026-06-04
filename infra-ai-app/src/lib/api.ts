@@ -37,7 +37,33 @@ export type SatelliteAlert = {
     landcover_current: string;
     transitions: string;
   };
+  // Phase 1 quality block
+  quality?: {
+    phase: string;
+    cloud_mask?: {
+      baseline_pct_masked?: number;
+      current_pct_masked?: number;
+      baseline_usable?: boolean;
+      current_usable?: boolean;
+      note?: string;
+    };
+    temporal_consistency?: {
+      scenes_fetched?: number;
+      scenes_usable?: number;
+      confidence?: number | null;
+      adjusted_activity_pct?: number;
+      reliability_score?: number;
+      note?: string;
+    };
+    seasonal_normalization?: {
+      season_matched?: boolean;
+      season_delta_days?: number;
+      warning?: string | null;
+      note?: string;
+    };
+  };
 };
+
 
 // ── NCRI Types ──────────────────────────────────────────────────────────────
 
