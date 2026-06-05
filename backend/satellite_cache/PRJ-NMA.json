@@ -27,23 +27,23 @@
   },
   "landcover_current_pct": {
     "water": 0.0,
-    "vegetation": 53.5,
-    "bare_soil": 15.65,
-    "built_up": 26.22,
-    "other": 4.63
+    "vegetation": 52.77,
+    "bare_soil": 15.84,
+    "built_up": 26.7,
+    "other": 4.69
   },
   "transitions_px": {
-    "vegetation_to_built_up": 3543,
-    "vegetation_to_bare_soil": 2346,
-    "bare_soil_to_built_up": 4851,
-    "built_up_to_vegetation": 845,
-    "total_aoi_px": 71232
+    "vegetation_to_built_up": 3741,
+    "vegetation_to_bare_soil": 2376,
+    "bare_soil_to_built_up": 4875,
+    "built_up_to_vegetation": 782,
+    "total_aoi_px": 63364
   },
-  "construction_activity_pct": 15.08,
-  "satellite_actual_pct": 26.86,
+  "construction_activity_pct": 5.13,
+  "satellite_actual_pct": 9.15,
   "reported_progress_pct": 42.0,
-  "discrepancy_pct": 15.14,
-  "status": "LAG_WARNING",
+  "discrepancy_pct": 32.85,
+  "status": "GHOST_ALERT",
   "dpr_record": {
     "project_id": "PRJ-NMA",
     "reported_progress_pct": 42.0,
@@ -54,9 +54,33 @@
     "raw_excerpt": "- Overall Physical Progress: 42%"
   },
   "ml_change_detection": null,
-  "confidence": 0.953,
-  "evidence": "Sentinel-2 multi-index classification: 8394 px built-up emergence, 2346 px vegetation cleared, 845 px reverted, between 2020-12-18 and 2026-05-11.",
+  "confidence": 0.744,
+  "quality": {
+    "phase": "1",
+    "cloud_mask": {
+      "baseline_pct_masked": 0.0,
+      "current_pct_masked": 0.0,
+      "baseline_usable": true,
+      "current_usable": true
+    },
+    "temporal_consistency": {
+      "scenes_fetched": 5,
+      "scenes_usable": 5,
+      "confidence": 0.2957,
+      "adjusted_activity_pct": 9.15,
+      "reliability_score": 0.796,
+      "note": "Low confidence: change may be cloud/seasonal artefact."
+    },
+    "seasonal_normalization": {
+      "season_matched": false,
+      "season_delta_days": 143,
+      "warning": "Season mismatch: baseline is winter (Dec\u2013Feb), current is pre-monsoon (Mar\u2013May) (143 days apart). NDVI changes may reflect seasonal vegetation cycles rather than construction activity."
+    }
+  },
+  "evidence": "Sentinel-2 multi-index classification (cloud-masked, season-corrected, 5 temporal scenes): 8616 px built-up emergence, 2376 px vegetation cleared, 782 px reverted, between 2020-12-18 and 2026-05-11. \u26a0 Season mismatch: baseline is winter (Dec\u2013Feb), current is pre-monsoon (Mar\u2013May) (143 days apart). NDVI changes may reflect seasonal vegetation cycles rather than construction activity.",
   "images": {
+    "rgb_baseline": "/sat/PRJ-NMA_rgb_baseline.png",
+    "rgb_current": "/sat/PRJ-NMA_rgb_current.png",
     "ndvi_baseline": "/sat/PRJ-NMA_ndvi_baseline.png",
     "ndvi_current": "/sat/PRJ-NMA_ndvi_current.png",
     "landcover_baseline": "/sat/PRJ-NMA_landcover_baseline.png",
@@ -64,6 +88,6 @@
     "transitions": "/sat/PRJ-NMA_transitions.png"
   },
   "data_source": "Sentinel-2 L2A via element84 earth-search STAC",
-  "method": "Multi-index land-cover classification (NDVI/NDBI/NDWI/BSI) + bi-temporal transition analysis",
-  "scanned_at": "2026-06-02T12:22:36.094566+00:00"
+  "method": "Multi-index land-cover classification (NDVI/NDBI/NDWI/BSI) + bi-temporal transition analysis [Phase 1: cloud-masked, multi-temporal, season-normalised]",
+  "scanned_at": "2026-06-04T20:40:14.399994+00:00"
 }

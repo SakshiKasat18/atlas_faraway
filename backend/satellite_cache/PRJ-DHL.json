@@ -19,36 +19,83 @@
   "baseline_cloud_cover": 0.198622,
   "current_cloud_cover": 7.929758,
   "landcover_baseline_pct": {
-    "water": 1.07,
-    "vegetation": 11.56,
-    "bare_soil": 9.55,
-    "built_up": 75.63,
-    "other": 2.19
+    "water": 0.94,
+    "vegetation": 11.5,
+    "bare_soil": 8.94,
+    "built_up": 75.27,
+    "other": 3.35
   },
   "landcover_current_pct": {
     "water": 3.78,
-    "vegetation": 1.5,
-    "bare_soil": 5.09,
-    "built_up": 89.22,
-    "other": 0.41
+    "vegetation": 5.64,
+    "bare_soil": 9.22,
+    "built_up": 80.86,
+    "other": 0.5
   },
   "transitions_px": {
-    "vegetation_to_built_up": 13024,
-    "vegetation_to_bare_soil": 1695,
-    "bare_soil_to_built_up": 11817,
-    "built_up_to_vegetation": 452,
-    "total_aoi_px": 142879
+    "vegetation_to_built_up": 8536,
+    "vegetation_to_bare_soil": 3308,
+    "bare_soil_to_built_up": 9046,
+    "built_up_to_vegetation": 2145,
+    "total_aoi_px": 137553
   },
-  "construction_activity_pct": 18.57,
-  "satellite_actual_pct": 35.96,
+  "construction_activity_pct": 11.56,
+  "satellite_actual_pct": 21.28,
   "reported_progress_pct": null,
   "discrepancy_pct": null,
   "status": "AWAITING_DPR",
   "dpr_record": null,
-  "ml_change_detection": null,
-  "confidence": 0.959,
-  "evidence": "Sentinel-2 multi-index classification: 24841 px built-up emergence, 1695 px vegetation cleared, 452 px reverted, between 2021-01-22 and 2026-05-26.",
+  "ml_change_detection": {
+    "model": "Ensemble (ChangeFormerV6 + ResNet18 Structural)",
+    "method": "Ensemble AI: ChangeFormer (LEVIR-CD) \u2297 ResNet CNN (Structural Edge Verification)",
+    "grid_shape": [
+      341,
+      419
+    ],
+    "mean_change_score": 0.0628,
+    "max_change_score": 0.5341,
+    "high_change_cells_pct": 2.02,
+    "sar_confidence": 0.0,
+    "sar_spike": 0.0,
+    "severity": "LOW",
+    "severity_meta": {
+      "label": "LOW",
+      "color": "#16a34a",
+      "bg": "#dcfce7",
+      "dot": "#4ade80",
+      "priority": "0"
+    },
+    "rgb_baseline_image": "/sat/PRJ-DHL_rgb_baseline.png",
+    "rgb_current_image": "/sat/PRJ-DHL_rgb_current.png",
+    "change_heatmap": "/sat/PRJ-DHL_ml_change.png"
+  },
+  "confidence": 0.833,
+  "quality": {
+    "phase": "1",
+    "cloud_mask": {
+      "baseline_pct_masked": 1.29,
+      "current_pct_masked": 0.0,
+      "baseline_usable": true,
+      "current_usable": true
+    },
+    "temporal_consistency": {
+      "scenes_fetched": 4,
+      "scenes_usable": 3,
+      "confidence": 0.7608,
+      "adjusted_activity_pct": 21.28,
+      "reliability_score": 1.0,
+      "note": "High confidence: change is persistent across multiple scenes."
+    },
+    "seasonal_normalization": {
+      "season_matched": false,
+      "season_delta_days": 124,
+      "warning": "Season mismatch: baseline is winter (Dec\u2013Feb), current is pre-monsoon (Mar\u2013May) (124 days apart). NDVI changes may reflect seasonal vegetation cycles rather than construction activity."
+    }
+  },
+  "evidence": "Sentinel-2 multi-index classification (cloud-masked, season-corrected, 3 temporal scenes): 17582 px built-up emergence, 3308 px vegetation cleared, 2145 px reverted, between 2021-01-22 and 2026-05-26. \u26a0 Season mismatch: baseline is winter (Dec\u2013Feb), current is pre-monsoon (Mar\u2013May) (124 days apart). NDVI changes may reflect seasonal vegetation cycles rather than construction activity.",
   "images": {
+    "rgb_baseline": "/sat/PRJ-DHL_rgb_baseline.png",
+    "rgb_current": "/sat/PRJ-DHL_rgb_current.png",
     "ndvi_baseline": "/sat/PRJ-DHL_ndvi_baseline.png",
     "ndvi_current": "/sat/PRJ-DHL_ndvi_current.png",
     "landcover_baseline": "/sat/PRJ-DHL_landcover_baseline.png",
@@ -56,6 +103,6 @@
     "transitions": "/sat/PRJ-DHL_transitions.png"
   },
   "data_source": "Sentinel-2 L2A via element84 earth-search STAC",
-  "method": "Multi-index land-cover classification (NDVI/NDBI/NDWI/BSI) + bi-temporal transition analysis",
-  "scanned_at": "2026-06-02T11:22:05.401293+00:00"
+  "method": "Multi-index land-cover classification (NDVI/NDBI/NDWI/BSI) + bi-temporal transition analysis [Phase 1: cloud-masked, multi-temporal, season-normalised]",
+  "scanned_at": "2026-06-04T20:46:00.559592+00:00"
 }

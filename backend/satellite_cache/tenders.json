@@ -5,11 +5,11 @@
     "location": "New Delhi, NCR",
     "estimated_value_cr": 1200.0,
     "min_ncri_required": 60,
-    "deadline": "2026-06-07",
+    "deadline": "2026-06-08",
     "description": "6-lane elevated expressway connecting Mahipalpur to Dwarka Sector 21. Includes 3 flyovers, 2 underpasses, and full utility relocation. Funded under NHDP Phase VII.",
     "status": "OPEN",
     "awarded_to": null,
-    "created_at": "2026-06-04T12:14:19.490280Z"
+    "created_at": "2026-06-04T20:34:06.355698Z"
   },
   "TND-MCR2": {
     "tender_id": "TND-MCR2",
@@ -17,11 +17,11 @@
     "location": "Mumbai, Maharashtra",
     "estimated_value_cr": 2800.0,
     "min_ncri_required": 70,
-    "deadline": "2026-06-11",
+    "deadline": "2026-06-12",
     "description": "8-lane coastal arterial road with twin tunnels and marine interchanges. MMRDA managed. Includes environment-sensitive marine wall reinforcement.",
     "status": "OPEN",
     "awarded_to": null,
-    "created_at": "2026-06-04T12:14:19.492541Z"
+    "created_at": "2026-06-04T20:34:06.360342Z"
   },
   "TND-PNB4": {
     "tender_id": "TND-PNB4",
@@ -29,12 +29,12 @@
     "location": "Pune, Maharashtra",
     "estimated_value_cr": 340.0,
     "min_ncri_required": 50,
-    "deadline": "2026-05-30",
+    "deadline": "2026-05-31",
     "description": "4-lane bypass reducing Pune city traffic. Includes 2 ROBs and toll plaza construction. MoRTH funded.",
     "status": "AWARDED",
     "awarded_to": "CONT-GAY",
-    "created_at": "2026-06-04T12:14:19.493225Z",
-    "awarded_at": "2026-06-04T12:14:19.494037Z",
+    "created_at": "2026-06-04T20:34:06.361301Z",
+    "awarded_at": "2026-06-04T20:34:06.361899Z",
     "awarded_bid_cr": 318.0,
     "awarded_contractor_name": "Gayatri Projects Ltd"
   }
