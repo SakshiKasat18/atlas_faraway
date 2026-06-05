@@ -13,6 +13,55 @@ We built a system that catches it using live satellite imagery, real DPRs, and A
 ---
 ## AI Model Architecture & Roles
 
+```mermaid
+graph TD
+    subgraph Inputs ["Data Ingestion"]
+        DPR["DPR PDFs"]
+        Sat["Sentinel-2 STAC"]
+        Site["Site CCTV / Photos"]
+        GSTIN["GSTIN API"]
+    end
+
+    subgraph Verification ["Verification Core (AI)"]
+        OCR["Tesseract OCR<br/>(Progress Extraction)"]
+        SatAI["ChangeFormer ⊗ ResNet<br/>(Pixel Change Analysis)"]
+        YOLO["YOLOv8<br/>(PPE Safety Detection)"]
+        ELA["Forensics ELA<br/>(Image Tampering)"]
+    end
+
+    subgraph Governance ["Governance Core"]
+        NCRI["NCRI Engine<br/>(Contractor Trust Score)"]
+        LLM["Mistral-7B<br/>(Notice Generation)"]
+        Twilio["Twilio<br/>(WhatsApp Alerts)"]
+    end
+
+    subgraph Procurement ["Procurement Core"]
+        Registry["Tender Registry"]
+        BidEngine["Bidding Engine"]
+        Gate{"NCRI Risk Gate"}
+    end
+
+    DPR --> OCR
+    Sat --> SatAI
+    Site --> YOLO
+    Site --> ELA
+
+    OCR --> NCRI
+    SatAI --> NCRI
+    YOLO --> NCRI
+    ELA --> NCRI
+
+    NCRI --> LLM
+    LLM --> Twilio
+
+    GSTIN --> Registry
+    Registry --> BidEngine
+    BidEngine --> Gate
+    NCRI -.->|Risk Status| Gate
+    Gate -->|Approved| Award["Contract Award"]
+    Gate -->|Rejected| Block["Disqualified"]
+```
+
 The system uses a multi-model approach where each AI component has a specific job.
 
 ### 1. The Eyes: YOLOv8
