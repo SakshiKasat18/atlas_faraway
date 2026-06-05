@@ -113,20 +113,23 @@ The system uses a multi-model approach where each AI component has a specific jo
 
 ### Models to Download
 Some models are too large for GitHub and must be downloaded manually:
-1. **Mistral 7B (Brain):** 
+1. **Mistral 7B (Notice Generation Brain):** *(Optional if using Template Engine)*
    - **File:** `mistral-7b-instruct-v0.2.Q4_K_M.gguf` (4.3GB)
    - **Download Link:** [Hugging Face - TheBloke/Mistral-7B-Instruct-v0.2-GGUF](https://huggingface.co/TheBloke/Mistral-7B-Instruct-v0.2-GGUF/blob/main/mistral-7b-instruct-v0.2.Q4_K_M.gguf)
    - **Placement:** Save this file in the `backend/models/` folder.
 
-*Note: The **YOLO Weights** (`construction_safety.pt`, `yolov8m.pt`, and `yolov8n.pt`) and local **Environment Files** (.env) have been included in the repository for team collaboration.*
+*Note: The **YOLO Weights** (`construction_safety.pt`, `yolov8m.pt`) and local **Environment Files** (.env) have been included in the repository for team collaboration. The **ChangeFormer/ResNet** deep learning models automatically fetch pre-trained structural weights on first run.*
 
 ### Team Setup (Internal)
 1. **Clone the Repo:** `git clone https://github.com/Sumit-ai-dev/infra-ai-governance-mvp.git`
 2. **Setup External Modules:** Run `./setup_external.sh` to clone required external libraries.
-3. **Backend Setup:**
+3. **Backend Setup (Recommended Mode):**
+   To run the backend without loading the heavy 4.1GB Mistral LLM into RAM (which keeps the dashboard lightning-fast on 8GB laptops), use the template fallback engine:
    ```bash
-   pip install -r backend/requirements.txt
-   python backend/main.py
+   cd backend
+   pip install -r requirements.txt
+   export SKIP_LLM=1 
+   uvicorn main:app --host 127.0.0.1 --port 8000
    ```
 4. **Frontend Setup:**
    ```bash
@@ -134,13 +137,6 @@ Some models are too large for GitHub and must be downloaded manually:
    npm install
    npm run dev
    ```
-
-### Demo Mode (Hackathon Safe Mode)
-To run the backend without loading the heavy 4.1GB Mistral LLM into RAM (which can cause OOM crashes during live presentations), you can use the template fallback engine:
-```bash
-SKIP_LLM=1 python backend/main.py
-```
-This ensures the dashboard runs perfectly smooth on 8GB laptops.
 
 ### Generating Demo Data
 A script is provided to generate highly realistic, exact-match PDF Progress Reports (DPRs) for live upload demonstrations:
