@@ -524,6 +524,8 @@ export function SatelliteView({ projectId }: Props) {
           )}
         </div>
 
+
+
         {/* ══ TECHNICAL DETAILS — collapsible for analysts ══ */}
         <div className="mt-4 rounded-lg border border-[color:var(--border)] overflow-hidden">
           <button
@@ -563,18 +565,7 @@ export function SatelliteView({ projectId }: Props) {
                   <p className="text-[10px] text-[color:var(--muted-2)] mt-2">Total AOI pixels: {transitions.total_aoi_px.toLocaleString()}</p>
                 </div>
               )}
-              {/* ML */}
-              {ml && !("error" in ml) && (
-                <div>
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)] mb-2">ML Change Detection</p>
-                  <p className="text-[11px] text-[color:var(--muted)] mb-3">{ml.model} · {ml.method}</p>
-                  <div className="grid grid-cols-3 gap-3">
-                    <Metric label="Mean Δ"           value={ml.mean_change_score.toFixed(3)} />
-                    <Metric label="Max Δ"            value={ml.max_change_score.toFixed(3)} />
-                    <Metric label="High-change cells" value={`${ml.high_change_cells_pct}%`} />
-                  </div>
-                </div>
-              )}
+              {/* ML (Moved to main view) */}
               {/* Scene metadata */}
               <div className="pt-2 border-t border-[color:var(--border)] text-[10px] text-[color:var(--muted-2)] flex flex-wrap gap-x-4 gap-y-1 font-mono">
                 <span>Source: {data.data_source}</span>
