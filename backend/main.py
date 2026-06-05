@@ -13,7 +13,7 @@ load_dotenv()
 BACKEND_DIR = Path(__file__).parent
 STATIC_DIR = BACKEND_DIR / "static"
 SAT_CACHE_DIR = BACKEND_DIR / "satellite_cache"
-PPE_WEIGHTS = BACKEND_DIR / "construction_safety.pt"
+PPE_WEIGHTS = BACKEND_DIR / "models" / "Hexmon-yolov8m-ppe.pt"
 LEDGER_PATH = SAT_CACHE_DIR / "audit_ledgers.json"
 
 import pytesseract
@@ -56,7 +56,7 @@ from bidding_engine import (
 )
 from gstin_verifier import verify_contractor
 
-VIOLATION_LABELS = {"NO-Safety Vest", "NO-Hardhat", "NO-Mask"}
+VIOLATION_LABELS = {"NO-Safety Vest", "NO-Hardhat", "NO-Mask", "NO-Gloves", "NO-Goggles", "Fall-Detected"}
 PPE_CONF_THRESHOLD = 0.40
 
 app = FastAPI()
