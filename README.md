@@ -35,13 +35,17 @@ The system uses a multi-model approach where each AI component has a specific jo
 - **Role:** Image integrity verification.
 - **How it works:** It scans uploaded site photos for digital manipulation or photoshopping to prevent fraudulent reporting.
 
-### 5. The Auditor: Satellite Change Detection (Sentinel-2)
-- **Role:** Large-scale project verification and anti-corruption.
-- **Data Source:** Sentinel-2 L2A 10m imagery via STAC API.
-- **How it works:** Computes per-pixel NDVI (Normalized Difference Vegetation Index) transitions to detect ground disturbance and vegetation removal. This verifies if work has actually started on "Ghost Projects."
+### 5. The Auditor: Deep Learning Satellite Ensemble (Sentinel-2)
+- **Role:** Autonomous large-scale project verification and anti-corruption auditing.
+- **Data Source:** Sentinel-2 L2A 10m imagery via AWS STAC API.
+- **How it works:** Employs an advanced 2-model Deep Learning Ensemble: **ChangeFormerV6** (for optical pixel-level change detection) ⊗ **ResNet18** (for structural edge verification). It incorporates temporal stacking (5-month lookback) and seasonal normalization to eliminate AI hallucinations.
 - **Registered Projects:** Navi Mumbai Airport (PRJ-NMA), Dholera Smart City (PRJ-DHL), Delhi-Mumbai Expressway (PRJ-DME).
 
-### 6. The Enforcer: Live WhatsApp Alerts (Twilio)
+### 6. Procurement Intelligence: NCRI Bidding Engine
+- **Role:** Automated risk-gated public procurement.
+- **How it works:** Integrates live GSTIN verification to authenticate contractor identities and evaluates bids against their live National Contractor Reliability Index (NCRI). It auto-disqualifies high-risk contractors with a history of safety violations or ghost billing, creating a closed-loop governance system.
+
+### 7. The Enforcer: Live WhatsApp Alerts (Twilio)
 - **Role:** Instant consequence delivery.
 - **How it works:** When a high-severity violation (e.g., GHOST_ALERT) is detected, officials can issue a "Freeze Disbursement" advisory that instantly sends a formatted WhatsApp alert to registered stakeholders.
 
@@ -113,7 +117,14 @@ This generates `NHAI_March2026_DME_Progress.pdf` and `CIDCO_April2026_NMA_Progre
 ---
 
 ## Current Status
-Phase 3 is 100% Complete. The core AI logic for safety, satellite detection, forensics, and document extraction is live. The **National Contractor Reliability Index (NCRI)** dynamically aggregates these signals into an automated eligibility and financial risk dashboard, complete with live WhatsApp advisories.
+**Phase 4 is 100% Complete.** 
+
+The MVP now features a fully closed-loop governance architecture:
+1. **Verification Core:** Deep Learning Satellite detection (ChangeFormer/ResNet), YOLO PPE Safety, and Forensic ELA.
+2. **Governance Core:** The **National Contractor Reliability Index (NCRI)** dynamically aggregates signals into live trust scores and issues automated WhatsApp show-cause notices.
+3. **Procurement Core:** A live **Tender Registry & Bidding Engine** that utilizes live GSTIN authentication and mathematically gates public procurement based on NCRI trust scores.
+
+This platform bridges the gap between what was planned, what is reported, and what is actually happening on the ground.
 
 **Full Project History**: See [CHANGELOG.md](CHANGELOG.md) for detailed updates and milestones.
 
