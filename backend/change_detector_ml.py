@@ -70,11 +70,18 @@ def detect_change_ml(bands_t1, bands_t2, project_id, cache_dir):
     up = F.interpolate(up, size=(h_target, w_target), mode="bilinear", align_corners=False)
     change_map = up.squeeze().numpy()
 
-    heat = (np.clip(change_map, 0, 1) * 255).astype(np.uint8)
-    r = heat
-    g = np.zeros_like(heat)
-    b = (255 - heat).astype(np.uint8)
-    Image.fromarray(np.stack([r, g, b], axis=-1)).save(cache_dir / f"{project_id}_ml_change.png")
+    # Thermal "hot" colormap: black → red → yellow → white
+    # Much more intuitive: dark = no change, bright white/yellow = max construction activity
+    v = np.clip(change_map, 0, 1)
+    r = np.clip(v * 3.0, 0, 1)            # red kicks in first (0→0.33)
+    g = np.clip(v * 3.0 - 1.0, 0, 1)     # green at medium (0.33→0.67)
+    b = np.clip(v * 3.0 - 2.0, 0, 1)     # blue last, makes white at high (0.67→1.0)
+    rgb_heat = np.stack([
+        (r * 255).astype(np.uint8),
+        (g * 255).astype(np.uint8),
+        (b * 255).astype(np.uint8),
+    ], axis=-1)
+    Image.fromarray(rgb_heat).save(cache_dir / f"{project_id}_ml_change.png")
 
     mean_score = round(float(change_score.mean()), 4)
     severity = classify_change_severity(mean_score)
@@ -88,7 +95,7 @@ def detect_change_ml(bands_t1, bands_t2, project_id, cache_dir):
         "high_change_cells_pct": round(float((change_score > 0.3).mean()) * 100, 2),
         "severity": severity,
         "severity_meta": get_severity_meta(severity),
-        "rgb_baseline_image": f"/static/sat/{project_id}_rgb_baseline.png",
-        "rgb_current_image": f"/static/sat/{project_id}_rgb_current.png",
-        "change_heatmap": f"/static/sat/{project_id}_ml_change.png",
+        "rgb_baseline_image": f"/sat/{project_id}_rgb_baseline.png",
+        "rgb_current_image": f"/sat/{project_id}_rgb_current.png",
+        "change_heatmap": f"/sat/{project_id}_ml_change.png",
     }

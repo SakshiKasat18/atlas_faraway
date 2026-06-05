@@ -29,13 +29,41 @@ export type SatelliteAlert = {
     reported_date: string;
   };
   images?: {
+    rgb_baseline: string;
+    rgb_current: string;
     ndvi_baseline: string;
     ndvi_current: string;
     landcover_baseline: string;
     landcover_current: string;
     transitions: string;
   };
+  // Phase 1 quality block
+  quality?: {
+    phase: string;
+    cloud_mask?: {
+      baseline_pct_masked?: number;
+      current_pct_masked?: number;
+      baseline_usable?: boolean;
+      current_usable?: boolean;
+      note?: string;
+    };
+    temporal_consistency?: {
+      scenes_fetched?: number;
+      scenes_usable?: number;
+      confidence?: number | null;
+      adjusted_activity_pct?: number;
+      reliability_score?: number;
+      note?: string;
+    };
+    seasonal_normalization?: {
+      season_matched?: boolean;
+      season_delta_days?: number;
+      warning?: string | null;
+      note?: string;
+    };
+  };
 };
+
 
 // ── NCRI Types ──────────────────────────────────────────────────────────────
 
@@ -177,10 +205,14 @@ export async function fetchNcri(projectId: string): Promise<NcriData> {
   return r.json();
 }
 
+// Cache-bust key — changes every session so fresh satellite scans always load
+const _CACHE_KEY = Date.now();
+
 export function assetUrl(path: string | null | undefined): string | null {
   if (!path) return null;
   if (path.startsWith("http")) return path;
-  return `${API_BASE}${path}`;
+  // Append cache-buster so browser doesn't serve stale PNGs after a new scan
+  return `${API_BASE}${path}?v=${_CACHE_KEY}`;
 }
 
 export async function fetchTenders(): Promise<{ tenders: Tender[] }> {
