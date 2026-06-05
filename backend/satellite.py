@@ -117,6 +117,30 @@ def _search_scene(bbox, target_date, days_window=None, max_cloud=None):
     return items[0]
 
 
+def _search_sar_scene(bbox, target_date, days_window=None):
+    import planetary_computer as pc
+    days_window = days_window or 15
+    # Use Microsoft Planetary Computer for SAR: it provides terrain-corrected (RTC) data 
+    # which is properly georeferenced and ready to use. No API key needed for public data!
+    client = Client.open("https://planetarycomputer.microsoft.com/api/stac/v1", modifier=pc.sign_inplace)
+    target = datetime.fromisoformat(target_date).replace(tzinfo=timezone.utc)
+    start = (target - timedelta(days=days_window)).date().isoformat()
+    end = (target + timedelta(days=days_window)).date().isoformat()
+    
+    search = client.search(
+        collections=["sentinel-1-rtc"],
+        bbox=bbox,
+        datetime=f"{start}/{end}",
+        max_items=10,
+    )
+    items = list(search.items())
+    if not items:
+        return None
+    items.sort(key=lambda it: abs((it.datetime - target).days))
+    return items[0]
+
+
+
 def _search_temporal_stack(bbox, anchor_date_str: str, months_back: int = None, max_cloud: int = None) -> list:
     """Fetch one scene per month going back `months_back` months from anchor_date.
 
@@ -221,6 +245,67 @@ def _read_scene_bands(item, bbox):
     if scl_arr is not None:
         bands["scl"] = scl_arr[:h, :w]
     return bands
+
+
+def _read_sar_raw(href, bbox_wgs84, target_shape):
+    """Open a Sentinel-1 GRD asset, handling missing CRS by reprojecting bbox via rasterio.warp."""
+    from rasterio.crs import CRS as RioCRS
+    from rasterio.warp import transform as warp_transform
+    env = rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif,.tiff")
+    with env:
+        with rasterio.open(href) as src:
+            src_crs = src.crs or RioCRS.from_epsg(4326)
+            src_epsg = src_crs.to_epsg() if src_crs else 4326
+            wgs84 = RioCRS.from_epsg(4326)
+            if src_epsg and src_epsg != 4326:
+                # Reproject bbox corners from WGS84 → file's CRS
+                xs, ys = warp_transform(
+                    wgs84, src_crs,
+                    [bbox_wgs84[0], bbox_wgs84[2]],
+                    [bbox_wgs84[1], bbox_wgs84[3]],
+                )
+                minx, maxx = min(xs), max(xs)
+                miny, maxy = min(ys), max(ys)
+            else:
+                minx, miny, maxx, maxy = bbox_wgs84
+            win = from_bounds(minx, miny, maxx, maxy, transform=src.transform)
+            arr = src.read(
+                1,
+                window=win,
+                out_shape=target_shape,
+                resampling=Resampling.bilinear,
+                boundless=True,
+                fill_value=0,
+            ).astype("float32")
+    return arr
+
+
+def _read_sar_band(item, bbox, ref_shape):
+    """Read the VV polarization band from a Sentinel-1 GRD item."""
+    if item is None:
+        return None
+    # Try VV first, then vh as fallback
+    asset_key = None
+    for k in ["vv", "VV", "vh", "VH"]:
+        if k in item.assets:
+            asset_key = k
+            break
+    if asset_key is None:
+        logger.warning("SAR item has no VV/VH asset: %s", list(item.assets.keys()))
+        return None
+    try:
+        vv = _read_sar_raw(item.assets[asset_key].href, bbox, ref_shape)
+        # Sentinel-1 GRD values are linear power — convert to dB log scale
+        vv_db = 10.0 * np.log10(np.clip(vv, 1e-6, None))
+        # Typical VV dB range for built-up: -5 to +5 dB; bare soil: -15 to -5 dB
+        # Normalize [-25 dB, +5 dB] → [0, 1]
+        vv_norm = np.clip((vv_db + 25.0) / 30.0, 0, 1)
+        logger.info("SAR VV loaded: mean=%.3f dB, shape=%s", float(vv_db.mean()), vv.shape)
+        return vv_norm
+    except Exception as exc:
+        logger.warning("Failed to read SAR VV band: %s", exc)
+        return None
+
 
 
 def _safe_div(num, den):
@@ -381,6 +466,16 @@ def analyze_project(project_id, current_date=None, run_ml=False):
         bands_t1[k] = bands_t1[k][:h, :w]
     for k in list(bands_t2.keys()):
         bands_t2[k] = bands_t2[k][:h, :w]
+
+    # --- Phase 5: Sentinel-1 SAR Integration ---
+    # SAR disabled per user request to speed up scanning
+    sar_vv_t1, sar_vv_t2 = None, None
+
+    if sar_vv_t1 is not None and sar_vv_t2 is not None:
+        bands_t1["sar_vv"] = sar_vv_t1[:h, :w]
+        bands_t2["sar_vv"] = sar_vv_t2[:h, :w]
+    # -------------------------------------------
+
 
     # ── Phase 1a: Cloud masking ───────────────────────────────────────────────
     scl_t1 = bands_t1.pop("scl", None)
