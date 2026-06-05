@@ -13,10 +13,12 @@ load_dotenv()
 BACKEND_DIR = Path(__file__).parent
 STATIC_DIR = BACKEND_DIR / "static"
 SAT_CACHE_DIR = BACKEND_DIR / "satellite_cache"
-PPE_WEIGHTS = BACKEND_DIR / "construction_safety.pt"
+PPE_WEIGHTS = BACKEND_DIR / "models" / "Hexmon-yolov8m-ppe.pt"
 LEDGER_PATH = SAT_CACHE_DIR / "audit_ledgers.json"
 
 import pytesseract
+import cv2
+import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -38,6 +40,10 @@ from ncri_engine import (
     DEDUCTIONS,
 )
 from satellite import (
+    calculate_roof_completion,
+    calculate_foundation_progress,
+)
+from indian_heuristics import verify_hardhat
     DPR_DIR,
     PROJECTS,
     analyze_project,
@@ -56,7 +62,7 @@ from bidding_engine import (
 )
 from gstin_verifier import verify_contractor
 
-VIOLATION_LABELS = {"NO-Safety Vest", "NO-Hardhat", "NO-Mask"}
+VIOLATION_LABELS = {"NO-Safety Vest", "NO-Hardhat", "NO-Mask", "NO-Gloves", "NO-Goggles", "Fall-Detected"}
 PPE_CONF_THRESHOLD = 0.40
 
 app = FastAPI()
@@ -136,28 +142,59 @@ async def analyze_site(
     with open(temp_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
 
-    # 1. Inference Upgrade: Lower conf, overlapping suppression, explicit imgsz
-    # We avoid augment=True to prevent laptop lag/crash as requested
-    results = PPE_MODEL(str(temp_path), imgsz=640, conf=0.20, iou=0.45)
+    # 1. OpenCV Pre-Processing Pipeline (Zero-Compute Camouflage Fix)
+    img = cv2.imread(str(temp_path))
+    if img is not None:
+        lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+        l, a, b = cv2.split(lab)
+        clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8,8))
+        cl = clahe.apply(l)
+        limg = cv2.merge((cl,a,b))
+        enhanced_img = cv2.cvtColor(limg, cv2.COLOR_LAB2BGR)
+        target_path = STATIC_DIR / f"clahe_{file.filename}"
+        cv2.imwrite(str(target_path), enhanced_img)
+    else:
+        target_path = temp_path
+
+    # 2. Zoom-In Inference (SAHI Lite)
+    # We use SAHI to detect tiny objects like gloves and masks.
+    from sahi_engine import run_zoomed_inference
+    final_boxes = run_zoomed_inference(PPE_MODEL, enhanced_img if img is not None else str(target_path), conf=0.15, iou=0.45)
 
     objects_detected = []
     violations = []
-    output_filename = None
     
     person_count = 0
     hardhat_count = 0
     vest_count = 0
     
-    for r in results:
-        output_filename = f"detected_{file.filename}"
-        r.save(filename=str(STATIC_DIR / output_filename))
-        for box in r.boxes:
-            conf = float(box.conf)
-            label = PPE_MODEL.names[int(box.cls)]
+    # We need to manually draw the bounding boxes since we bypass r.save()
+    if img is not None:
+        output_img = enhanced_img.copy()
+        
+        for box_data in final_boxes:
+            label = box_data["label"]
+            conf = box_data["conf"]
+            x1, y1, x2, y2 = box_data["box"]
+            
+            # INDIAN CONTEXT FILTER
+            if label == "Hardhat":
+                h, w, _ = img.shape
+                cx1, cy1 = max(0, x1), max(0, y1)
+                cx2, cy2 = min(w, x2), min(h, y2)
+                cropped = img[cy1:cy2, cx1:cx2]
+                
+                if not verify_hardhat(cropped):
+                    continue # Skip counting this fake hardhat!
+                    
+            # Draw the verified or non-hardhat box
+            cv2.rectangle(output_img, (x1, y1), (x2, y2), (255, 0, 0), 2)
+            cv2.putText(output_img, f"{label} {conf:.2f}", (x1, y1 - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 0), 2)
+            
             objects_detected.append({"label": label, "confidence": round(conf, 3)})
             
             # Count items for Mathematical Ratio check
-            if label == "Person":
+            if label in ["Person", "NO-Hardhat", "NO-Safety Vest"]:
                 person_count += 1
             elif label == "Hardhat":
                 hardhat_count += 1
@@ -167,6 +204,12 @@ async def analyze_site(
             # Direct YOLO violation catch
             if label in VIOLATION_LABELS:
                 violations.append(label)
+                
+        output_filename = f"detected_{file.filename}"
+        cv2.imwrite(str(STATIC_DIR / output_filename), output_img)
+    else:
+        # Fallback if cv2 fails to read
+        output_filename = file.filename
 
     # 2. Mathematical Ratio Safety Rules (Zero-Compute Accuracy Boost)
     # If the AI missed drawing a NO-Hardhat box, but sees 5 people and 3 hardhats, trigger!
