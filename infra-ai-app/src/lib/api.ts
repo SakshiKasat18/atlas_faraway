@@ -23,6 +23,26 @@ export type SatelliteAlert = {
   evidence?: string;
   data_source?: string;
   method?: string;
+    ml_change_detection?: {
+      model: string;
+      method: string;
+      mean_change_score: number;
+      max_change_score: number;
+      high_change_cells_pct: number;
+      sar_confidence?: number;
+      sar_spike?: number;
+      rgb_baseline_image: string;
+    rgb_current_image: string;
+    change_heatmap: string;
+    severity?: string;
+    severity_meta?: {
+      label: string;
+      color: string;
+      bg: string;
+      dot: string;
+      priority: string;
+    };
+  } | null;
   dpr_record?: {
     source: string;
     source_url: string | null;
