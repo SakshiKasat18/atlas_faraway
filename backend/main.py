@@ -136,21 +136,44 @@ async def analyze_site(
     with open(temp_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
 
-    results = PPE_MODEL(str(temp_path))
+    # 1. Inference Upgrade: Lower conf, overlapping suppression, explicit imgsz
+    # We avoid augment=True to prevent laptop lag/crash as requested
+    results = PPE_MODEL(str(temp_path), imgsz=640, conf=0.20, iou=0.45)
 
     objects_detected = []
     violations = []
     output_filename = None
+    
+    person_count = 0
+    hardhat_count = 0
+    vest_count = 0
+    
     for r in results:
         output_filename = f"detected_{file.filename}"
         r.save(filename=str(STATIC_DIR / output_filename))
         for box in r.boxes:
             conf = float(box.conf)
             label = PPE_MODEL.names[int(box.cls)]
-            if conf >= PPE_CONF_THRESHOLD:
-                objects_detected.append({"label": label, "confidence": round(conf, 3)})
-                if label in VIOLATION_LABELS:
-                    violations.append(label)
+            objects_detected.append({"label": label, "confidence": round(conf, 3)})
+            
+            # Count items for Mathematical Ratio check
+            if label == "Person":
+                person_count += 1
+            elif label == "Hardhat":
+                hardhat_count += 1
+            elif label == "Safety Vest":
+                vest_count += 1
+                
+            # Direct YOLO violation catch
+            if label in VIOLATION_LABELS:
+                violations.append(label)
+
+    # 2. Mathematical Ratio Safety Rules (Zero-Compute Accuracy Boost)
+    # If the AI missed drawing a NO-Hardhat box, but sees 5 people and 3 hardhats, trigger!
+    if person_count > hardhat_count:
+        violations.append("MISSING-Hardhat (Ratio Alert)")
+    if person_count > vest_count:
+        violations.append("MISSING-Safety Vest (Ratio Alert)")
 
     has_violations = len(violations) > 0
     violation_labels_list = sorted(set(violations))
