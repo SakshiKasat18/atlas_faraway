@@ -64,10 +64,12 @@ graph TD
 
 The system uses a multi-model approach where each AI component has a specific job.
 
-### 1. The Eyes: YOLOv8
-- **Role:** Real-time object detection.
-- **Specific Weights:** `construction_safety.pt` (Custom-trained for PPE).
-- **How it works:** This is the core computer vision model. It is fine-tuned to identify helmets (hard hats), safety vests, and personnel on construction sites.
+### 1. The Eyes: YOLOv8 (Safety & PPE)
+- **Role:** Real-time object detection for safety compliance.
+- **Specific Weights:** `Hexmon-yolov8m-ppe.pt` (Upgraded 14-class model).
+- **How it works:** This core computer vision model identifies safety gear and hazards. It has been uniquely customized for Indian construction sites with two pure-math algorithmic upgrades:
+  - **Indian Context Filter:** Uses OpenCV HSV color masking and aspect-ratio math to intercept the AI and prevent loose clothing (like a 'Gamcha' or head towel) from being misclassified as a Hardhat.
+  - **SAHI (Zoom-In Engine):** Slices wide-angle photos into 4 grid quadrants to artificially zoom in and detect objects.
 
 ### 2. The Brain: Mistral 7B (Reasoning)
 - **Model:** `mistral-7b-instruct-v0.2.Q4_K_M.gguf`
