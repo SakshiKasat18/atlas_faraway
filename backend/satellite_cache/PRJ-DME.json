@@ -13,11 +13,11 @@
     28.26
   ],
   "baseline_date": "2020-12-25",
-  "current_date": "2026-05-28",
+  "current_date": "2026-06-04",
   "baseline_scene_id": "S2B_43RFM_20201225_1_L2A",
-  "current_scene_id": "S2B_43RFM_20260528_0_L2A",
+  "current_scene_id": "S2A_43RFM_20260604_0_L2A",
   "baseline_cloud_cover": 1.960743,
-  "current_cloud_cover": 0.000501,
+  "current_cloud_cover": 3.045912,
   "landcover_baseline_pct": {
     "water": 0.0,
     "vegetation": 55.47,
@@ -27,23 +27,23 @@
   },
   "landcover_current_pct": {
     "water": 0.0,
-    "vegetation": 33.79,
-    "bare_soil": 11.2,
-    "built_up": 54.18,
-    "other": 0.84
+    "vegetation": 52.16,
+    "bare_soil": 10.06,
+    "built_up": 37.13,
+    "other": 0.65
   },
   "transitions_px": {
-    "vegetation_to_built_up": 21878,
-    "vegetation_to_bare_soil": 7401,
-    "bare_soil_to_built_up": 11201,
-    "built_up_to_vegetation": 2690,
-    "total_aoi_px": 112351
+    "vegetation_to_built_up": 14344,
+    "vegetation_to_bare_soil": 4133,
+    "bare_soil_to_built_up": 6957,
+    "built_up_to_vegetation": 7544,
+    "total_aoi_px": 109604
   },
-  "construction_activity_pct": 36.03,
-  "satellite_actual_pct": 65.47,
+  "construction_activity_pct": 12.73,
+  "satellite_actual_pct": 23.39,
   "reported_progress_pct": 78.0,
-  "discrepancy_pct": 12.53,
-  "status": "NORMAL",
+  "discrepancy_pct": 54.61,
+  "status": "GHOST_ALERT",
   "dpr_record": {
     "project_id": "PRJ-DME",
     "reported_progress_pct": 78.0,
@@ -54,9 +54,33 @@
     "raw_excerpt": "- Cumulative Financial Progress: 78%"
   },
   "ml_change_detection": null,
-  "confidence": 0.99,
-  "evidence": "Sentinel-2 multi-index classification: 33079 px built-up emergence, 7401 px vegetation cleared, 2690 px reverted, between 2020-12-25 and 2026-05-28.",
+  "confidence": 0.818,
+  "quality": {
+    "phase": "1",
+    "cloud_mask": {
+      "baseline_pct_masked": 0.0,
+      "current_pct_masked": 0.0,
+      "baseline_usable": true,
+      "current_usable": true
+    },
+    "temporal_consistency": {
+      "scenes_fetched": 5,
+      "scenes_usable": 4,
+      "confidence": 0.5486,
+      "adjusted_activity_pct": 23.39,
+      "reliability_score": 0.949,
+      "note": "Low confidence: change may be cloud/seasonal artefact."
+    },
+    "seasonal_normalization": {
+      "season_matched": false,
+      "season_delta_days": 160,
+      "warning": "Season mismatch: baseline is winter (Dec\u2013Feb), current is monsoon (Jun\u2013Sep) (160 days apart). NDVI changes may reflect seasonal vegetation cycles rather than construction activity."
+    }
+  },
+  "evidence": "Sentinel-2 multi-index classification (cloud-masked, season-corrected, 4 temporal scenes): 21301 px built-up emergence, 4133 px vegetation cleared, 7544 px reverted, between 2020-12-25 and 2026-06-04. \u26a0 Season mismatch: baseline is winter (Dec\u2013Feb), current is monsoon (Jun\u2013Sep) (160 days apart). NDVI changes may reflect seasonal vegetation cycles rather than construction activity.",
   "images": {
+    "rgb_baseline": "/sat/PRJ-DME_rgb_baseline.png",
+    "rgb_current": "/sat/PRJ-DME_rgb_current.png",
     "ndvi_baseline": "/sat/PRJ-DME_ndvi_baseline.png",
     "ndvi_current": "/sat/PRJ-DME_ndvi_current.png",
     "landcover_baseline": "/sat/PRJ-DME_landcover_baseline.png",
@@ -64,6 +88,6 @@
     "transitions": "/sat/PRJ-DME_transitions.png"
   },
   "data_source": "Sentinel-2 L2A via element84 earth-search STAC",
-  "method": "Multi-index land-cover classification (NDVI/NDBI/NDWI/BSI) + bi-temporal transition analysis",
-  "scanned_at": "2026-06-02T12:33:43.968857+00:00"
+  "method": "Multi-index land-cover classification (NDVI/NDBI/NDWI/BSI) + bi-temporal transition analysis [Phase 1: cloud-masked, multi-temporal, season-normalised]",
+  "scanned_at": "2026-06-05T09:46:42.345483+00:00"
 }

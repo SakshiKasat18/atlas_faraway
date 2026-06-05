@@ -1,7 +1,7 @@
 {
   "TND-DRR7": [
     {
-      "bid_id": "BID-5DCE128E",
+      "bid_id": "BID-6F12098C",
       "tender_id": "TND-DRR7",
       "contractor_id": "CONT-ARV",
       "contractor_name": "Aarav Infrastructure Pvt Ltd",
@@ -18,10 +18,10 @@
       "active_violation_count": 3,
       "is_new_entity": true,
       "years_of_experience": 2,
-      "submitted_at": "2026-06-04T12:14:19.491829Z"
+      "submitted_at": "2026-06-04T20:34:06.359741Z"
     },
     {
-      "bid_id": "BID-DB18FD9D",
+      "bid_id": "BID-D8A0BE6F",
       "tender_id": "TND-DRR7",
       "contractor_id": "CONT-LNT",
       "contractor_name": "L&T Construction Ltd",
@@ -35,10 +35,10 @@
       "active_violation_count": 0,
       "is_new_entity": false,
       "years_of_experience": 35,
-      "submitted_at": "2026-06-04T12:14:19.492103Z"
+      "submitted_at": "2026-06-04T20:34:06.359977Z"
     },
     {
-      "bid_id": "BID-5C7817D0",
+      "bid_id": "BID-18A63980",
       "tender_id": "TND-DRR7",
       "contractor_id": "CONT-NCC",
       "contractor_name": "NCC Limited",
@@ -52,57 +52,12 @@
       "active_violation_count": 1,
       "is_new_entity": false,
       "years_of_experience": 28,
-      "submitted_at": "2026-06-04T12:14:19.492372Z"
-    },
-    {
-      "bid_id": "BID-11BA7018",
-      "tender_id": "TND-DRR7",
-      "contractor_id": "CONT-TEST1",
-      "contractor_name": "Test Contractor Ltd",
-      "bid_amount_cr": 1100.0,
-      "ncri_score": 100,
-      "anomaly_score": 0,
-      "flags": [],
-      "eligibility": "ELIGIBLE",
-      "active_violation_count": 0,
-      "is_new_entity": false,
-      "years_of_experience": 10,
-      "submitted_at": "2026-06-04T13:32:15.335707Z"
-    },
-    {
-      "bid_id": "BID-D41407C6",
-      "tender_id": "TND-DRR7",
-      "contractor_id": "CONT-E2E",
-      "contractor_name": "E2E Test Infrastructure Ltd",
-      "bid_amount_cr": 1080.0,
-      "ncri_score": 100,
-      "anomaly_score": 0,
-      "flags": [],
-      "eligibility": "ELIGIBLE",
-      "active_violation_count": 0,
-      "is_new_entity": false,
-      "years_of_experience": 15,
-      "submitted_at": "2026-06-04T13:45:57.890924Z"
-    },
-    {
-      "bid_id": "BID-BACBD789",
-      "tender_id": "TND-DRR7",
-      "contractor_id": "CONT-XXX",
-      "contractor_name": "Another Live Bidder",
-      "bid_amount_cr": 1200.0,
-      "ncri_score": 100,
-      "anomaly_score": 0,
-      "flags": [],
-      "eligibility": "ELIGIBLE",
-      "active_violation_count": 0,
-      "is_new_entity": false,
-      "years_of_experience": 20,
-      "submitted_at": "2026-06-04T13:45:57.914854Z"
+      "submitted_at": "2026-06-04T20:34:06.360162Z"
     }
   ],
   "TND-MCR2": [
     {
-      "bid_id": "BID-70F30CDB",
+      "bid_id": "BID-ECCF006D",
       "tender_id": "TND-MCR2",
       "contractor_id": "CONT-DBL",
       "contractor_name": "Dilip Buildcon Ltd",
@@ -117,10 +72,10 @@
       "active_violation_count": 2,
       "is_new_entity": false,
       "years_of_experience": 22,
-      "submitted_at": "2026-06-04T12:14:19.492742Z"
+      "submitted_at": "2026-06-04T20:34:06.360862Z"
     },
     {
-      "bid_id": "BID-563EF5B4",
+      "bid_id": "BID-31318960",
       "tender_id": "TND-MCR2",
       "contractor_id": "CONT-SPC",
       "contractor_name": "Shapoorji Pallonji Engineering",
@@ -132,29 +87,12 @@
       "active_violation_count": 0,
       "is_new_entity": false,
       "years_of_experience": 45,
-      "submitted_at": "2026-06-04T12:14:19.493015Z"
-    },
-    {
-      "bid_id": "BID-95DBE661",
-      "tender_id": "TND-MCR2",
-      "contractor_id": "CONT-LIVE",
-      "contractor_name": "LiveBid Infra Pvt Ltd",
-      "bid_amount_cr": 1080.0,
-      "ncri_score": 100,
-      "anomaly_score": 40,
-      "flags": [
-        "ABNORMALLY_LOW_BID"
-      ],
-      "eligibility": "ELIGIBLE",
-      "active_violation_count": 0,
-      "is_new_entity": false,
-      "years_of_experience": 12,
-      "submitted_at": "2026-06-04T13:33:08.832687Z"
+      "submitted_at": "2026-06-04T20:34:06.361101Z"
     }
   ],
   "TND-PNB4": [
     {
-      "bid_id": "BID-E81E4279",
+      "bid_id": "BID-A15C9EAB",
       "tender_id": "TND-PNB4",
       "contractor_id": "CONT-GAY",
       "contractor_name": "Gayatri Projects Ltd",
@@ -166,10 +104,10 @@
       "active_violation_count": 0,
       "is_new_entity": false,
       "years_of_experience": 18,
-      "submitted_at": "2026-06-04T12:14:19.493465Z"
+      "submitted_at": "2026-06-04T20:34:06.361450Z"
     },
     {
-      "bid_id": "BID-EFF0086F",
+      "bid_id": "BID-3A878E3F",
       "tender_id": "TND-PNB4",
       "contractor_id": "CONT-PNC",
       "contractor_name": "PNC Infratech Ltd",
@@ -181,7 +119,7 @@
       "active_violation_count": 0,
       "is_new_entity": false,
       "years_of_experience": 20,
-      "submitted_at": "2026-06-04T12:14:19.493773Z"
+      "submitted_at": "2026-06-04T20:34:06.361664Z"
     }
   ]
 }
