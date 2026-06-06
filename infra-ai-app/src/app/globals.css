@@ -1,24 +1,24 @@
 @import "tailwindcss";
 
 :root {
-  --background: #0b1120;
-  --surface: #111a2e;
-  --surface-2: #18233d;
-  --surface-3: #1f2c4a;
-  --border: #243352;
-  --border-strong: #344670;
-  --foreground: #e6ecf5;
-  --muted: #8a9ab8;
-  --muted-2: #5a6a89;
-  --primary: #3b82f6;
-  --primary-hover: #2563eb;
-  --primary-soft: rgba(59, 130, 246, 0.14);
-  --success: #22c55e;
-  --success-soft: rgba(34, 197, 94, 0.14);
-  --warning: #f59e0b;
-  --warning-soft: rgba(245, 158, 11, 0.16);
-  --danger: #ef4444;
-  --danger-soft: rgba(239, 68, 68, 0.16);
+  --background: #050505;
+  --surface: rgba(15, 15, 15, 0.6);
+  --surface-2: rgba(20, 20, 20, 0.7);
+  --surface-3: rgba(30, 30, 30, 0.8);
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.15);
+  --foreground: #f0f0f0;
+  --muted: #888888;
+  --muted-2: #555555;
+  --primary: #00e5ff;
+  --primary-hover: #00c4db;
+  --primary-soft: rgba(0, 229, 255, 0.12);
+  --success: #00ff88;
+  --success-soft: rgba(0, 255, 136, 0.12);
+  --warning: #ffb800;
+  --warning-soft: rgba(255, 184, 0, 0.12);
+  --danger: #ff3366;
+  --danger-soft: rgba(255, 51, 102, 0.12);
 }
 
 @theme inline {
@@ -36,24 +36,34 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-danger: var(--danger);
+  --font-sans: var(--font-outfit), system-ui, sans-serif;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
+  background-image: radial-gradient(circle at 50% -20%, rgba(0, 229, 255, 0.05), transparent 60%),
+                    linear-gradient(rgba(255, 255, 255, 0.015) 1px, transparent 1px),
+                    linear-gradient(90deg, rgba(255, 255, 255, 0.015) 1px, transparent 1px);
+  background-size: 100% 100%, 32px 32px, 32px 32px;
 }
 
 .surface {
   background: var(--surface);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border);
-  border-radius: 0.875rem;
+  border-radius: 1rem;
+  box-shadow: 0 4px 24px -4px rgba(0,0,0,0.5);
 }
 .surface-elev {
   background: var(--surface-2);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--border);
-  border-radius: 0.875rem;
+  border-radius: 1rem;
 }
 
 .chip {

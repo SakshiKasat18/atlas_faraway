@@ -40,16 +40,13 @@ from ncri_engine import (
     DEDUCTIONS,
 )
 from satellite import (
-    calculate_roof_completion,
-    calculate_foundation_progress,
-)
-from indian_heuristics import verify_hardhat
     DPR_DIR,
     PROJECTS,
     analyze_project,
     get_satellite_alerts,
     save_dpr_record,
 )
+from indian_heuristics import verify_hardhat
 from bidding_engine import (
     create_tender,
     list_tenders,
@@ -188,8 +185,15 @@ async def analyze_site(
                     continue # Skip counting this fake hardhat!
                     
             # Draw the verified or non-hardhat box
-            cv2.rectangle(output_img, (x1, y1), (x2, y2), (255, 0, 0), 2)
-            cv2.putText(output_img, f"{label} {conf:.2f}", (x1, y1 - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 0), 2)
+            # Dynamic colors
+            color = (255, 0, 0) # Default Blue
+            if label == "Person": color = (255, 0, 255) # Magenta
+            elif label == "Hardhat": color = (0, 255, 0) # Green
+            elif label == "Safety Vest": color = (0, 255, 255) # Yellow
+            elif "NO-" in label: color = (0, 0, 255) # Red
+            
+            cv2.rectangle(output_img, (x1, y1), (x2, y2), color, 2)
+            cv2.putText(output_img, f"{label} {conf:.2f}", (x1, y1 - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
             
             objects_detected.append({"label": label, "confidence": round(conf, 3)})
             
@@ -205,7 +209,9 @@ async def analyze_site(
             if label in VIOLATION_LABELS:
                 violations.append(label)
                 
-        output_filename = f"detected_{file.filename}"
+        import time
+        timestamp = int(time.time())
+        output_filename = f"detected_{timestamp}_{file.filename}"
         cv2.imwrite(str(STATIC_DIR / output_filename), output_img)
     else:
         # Fallback if cv2 fails to read
@@ -281,6 +287,17 @@ async def analyze_site(
     if has_violations and attribution["project_id"]:
         pid = attribution["project_id"]
         ledger = _load_ledger()
+        
+        # Ensure project exists in ledger before appending violations
+        if pid not in ledger and pid in PROJECTS:
+            ledger[pid] = {
+                "project_name": PROJECTS[pid]["project_name"],
+                "contractor": PROJECTS[pid]["contractor"],
+                "active_violations": [],
+                "audit_ledger": [],
+                "timeline": []
+            }
+            
         for lbl in violation_labels_list:
             add_violation_to_ledger(
                 ledger, pid,
@@ -313,15 +330,16 @@ async def analyze_doc(
     contractor: Optional[str] = Form(None),
     site: Optional[str] = Form(None),
     save_as_dpr: bool = Form(True),
+    google_maps_url: Optional[str] = Form(None),
 ):
-    attribution = _resolve_attribution(project_id, contractor, site)
-
     temp_path = STATIC_DIR / f"doc_{file.filename}"
     with open(temp_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
 
     try:
-        extraction = extract_reported_progress(str(temp_path))
+        from datetime import datetime
+        current_month_str = datetime.now().strftime("%b %Y")  # e.g. 'Jun 2026'
+        extraction = extract_reported_progress(str(temp_path), target_date_str=current_month_str)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"OCR / extraction failed: {e}")
 
@@ -333,6 +351,48 @@ async def analyze_doc(
         except Exception:
             first_page_text = ""
         extraction["first_page_text_excerpt"] = first_page_text[:800]
+
+    # --- HYBRID GEOCODER: Dynamic Project Registration ---
+    if not project_id or project_id == "null":
+        from geocoder import parse_google_maps_url, geocode_location
+        import uuid
+        
+        bbox = None
+        # 1. Manual Override Check
+        if google_maps_url:
+            bbox = parse_google_maps_url(google_maps_url)
+            
+        # 2. Autonomous NLP Check
+        if not bbox and extraction.get("location"):
+            bbox = geocode_location(extraction["location"])
+            
+        if not bbox:
+            raise HTTPException(status_code=400, detail="Could not determine location from Maps URL or OCR text. Please provide a valid location.")
+            
+        # Register new project dynamically!
+        new_id = f"PRJ-{str(uuid.uuid4())[:6].upper()}"
+        p_name = extraction.get("project_name") or site or "Unknown Auto-Project"
+        c_name = contractor or "Unknown Contractor"
+        
+        # Center of bbox
+        lon = round((bbox[0] + bbox[2]) / 2, 4)
+        lat = round((bbox[1] + bbox[3]) / 2, 4)
+        
+        PROJECTS[new_id] = {
+            "id": new_id,
+            "name": p_name,
+            "contractor": c_name,
+            "location": [lat, lon],
+            "bbox": bbox,
+            "baseline_date": "2020-01-01",
+            "started": "2020-01-01",
+            "type": "Auto-Generated"
+        }
+        project_id = new_id
+        site = p_name
+        contractor = c_name
+
+    attribution = _resolve_attribution(project_id, contractor, site)
 
     dpr_record = None
     analysis = None

@@ -3,14 +3,14 @@
   "project": "Dholera Smart City Activation Area",
   "contractor": "DICDL",
   "location": [
-    22.247,
-    72.201
+    22.213,
+    72.218
   ],
   "bbox": [
-    72.18,
-    22.23,
-    72.22,
-    22.26
+    72.19,
+    22.19,
+    72.24,
+    22.24
   ],
   "baseline_date": "2021-01-22",
   "current_date": "2026-05-26",
@@ -19,61 +19,46 @@
   "baseline_cloud_cover": 0.198622,
   "current_cloud_cover": 7.929758,
   "landcover_baseline_pct": {
-    "water": 0.94,
-    "vegetation": 11.5,
-    "bare_soil": 8.94,
-    "built_up": 75.27,
-    "other": 3.35
+    "water": 2.34,
+    "vegetation": 14.3,
+    "bare_soil": 11.91,
+    "built_up": 69.83,
+    "other": 1.62
   },
   "landcover_current_pct": {
-    "water": 3.78,
-    "vegetation": 5.64,
-    "bare_soil": 9.22,
-    "built_up": 80.86,
-    "other": 0.5
+    "water": 1.18,
+    "vegetation": 2.98,
+    "bare_soil": 7.39,
+    "built_up": 88.33,
+    "other": 0.12
   },
   "transitions_px": {
-    "vegetation_to_built_up": 8536,
-    "vegetation_to_bare_soil": 3308,
-    "bare_soil_to_built_up": 9046,
-    "built_up_to_vegetation": 2145,
-    "total_aoi_px": 137553
+    "vegetation_to_built_up": 26945,
+    "vegetation_to_bare_soil": 9439,
+    "bare_soil_to_built_up": 31168,
+    "built_up_to_vegetation": 1944,
+    "total_aoi_px": 292622
   },
-  "construction_activity_pct": 11.56,
-  "satellite_actual_pct": 21.28,
-  "reported_progress_pct": null,
-  "discrepancy_pct": null,
-  "status": "AWAITING_DPR",
-  "dpr_record": null,
-  "ml_change_detection": {
-    "model": "Ensemble (ChangeFormerV6 + ResNet18 Structural)",
-    "method": "Ensemble AI: ChangeFormer (LEVIR-CD) \u2297 ResNet CNN (Structural Edge Verification)",
-    "grid_shape": [
-      341,
-      419
-    ],
-    "mean_change_score": 0.0628,
-    "max_change_score": 0.5341,
-    "high_change_cells_pct": 2.02,
-    "sar_confidence": 0.0,
-    "sar_spike": 0.0,
-    "severity": "LOW",
-    "severity_meta": {
-      "label": "LOW",
-      "color": "#16a34a",
-      "bg": "#dcfce7",
-      "dot": "#4ade80",
-      "priority": "0"
-    },
-    "rgb_baseline_image": "/sat/PRJ-DHL_rgb_baseline.png",
-    "rgb_current_image": "/sat/PRJ-DHL_rgb_current.png",
-    "change_heatmap": "/sat/PRJ-DHL_ml_change.png"
+  "construction_activity_pct": 15.48,
+  "satellite_actual_pct": 28.8,
+  "reported_progress_pct": 85.0,
+  "discrepancy_pct": 56.2,
+  "status": "GHOST_ALERT",
+  "dpr_record": {
+    "project_id": "PRJ-DHL",
+    "reported_progress_pct": 85.0,
+    "source": "DICDL_May2026_Activation_Progress.pdf",
+    "source_url": null,
+    "reported_date": "2026-05-26",
+    "ingested_at": "2026-06-06T07:08:17.059147+00:00",
+    "raw_excerpt": "Overall Physical Progress: 85%"
   },
-  "confidence": 0.833,
+  "ml_change_detection": null,
+  "confidence": 0.82,
   "quality": {
     "phase": "1",
     "cloud_mask": {
-      "baseline_pct_masked": 1.29,
+      "baseline_pct_masked": 0.45,
       "current_pct_masked": 0.0,
       "baseline_usable": true,
       "current_usable": true
@@ -81,9 +66,9 @@
     "temporal_consistency": {
       "scenes_fetched": 4,
       "scenes_usable": 3,
-      "confidence": 0.7608,
-      "adjusted_activity_pct": 21.28,
-      "reliability_score": 1.0,
+      "confidence": 0.6706,
+      "adjusted_activity_pct": 28.8,
+      "reliability_score": 0.971,
       "note": "High confidence: change is persistent across multiple scenes."
     },
     "seasonal_normalization": {
@@ -92,7 +77,7 @@
       "warning": "Season mismatch: baseline is winter (Dec\u2013Feb), current is pre-monsoon (Mar\u2013May) (124 days apart). NDVI changes may reflect seasonal vegetation cycles rather than construction activity."
     }
   },
-  "evidence": "Sentinel-2 multi-index classification (cloud-masked, season-corrected, 3 temporal scenes): 17582 px built-up emergence, 3308 px vegetation cleared, 2145 px reverted, between 2021-01-22 and 2026-05-26. \u26a0 Season mismatch: baseline is winter (Dec\u2013Feb), current is pre-monsoon (Mar\u2013May) (124 days apart). NDVI changes may reflect seasonal vegetation cycles rather than construction activity.",
+  "evidence": "Sentinel-2 multi-index classification (cloud-masked, season-corrected, 3 temporal scenes): 58113 px built-up emergence, 9439 px vegetation cleared, 1944 px reverted, between 2021-01-22 and 2026-05-26. \u26a0 Season mismatch: baseline is winter (Dec\u2013Feb), current is pre-monsoon (Mar\u2013May) (124 days apart). NDVI changes may reflect seasonal vegetation cycles rather than construction activity.",
   "images": {
     "rgb_baseline": "/sat/PRJ-DHL_rgb_baseline.png",
     "rgb_current": "/sat/PRJ-DHL_rgb_current.png",
@@ -104,5 +89,5 @@
   },
   "data_source": "Sentinel-2 L2A via element84 earth-search STAC",
   "method": "Multi-index land-cover classification (NDVI/NDBI/NDWI/BSI) + bi-temporal transition analysis [Phase 1: cloud-masked, multi-temporal, season-normalised]",
-  "scanned_at": "2026-06-04T20:46:00.559592+00:00"
+  "scanned_at": "2026-06-06T07:23:38.184269+00:00"
 }

@@ -7,9 +7,12 @@
     "min_ncri_required": 60,
     "deadline": "2026-06-08",
     "description": "6-lane elevated expressway connecting Mahipalpur to Dwarka Sector 21. Includes 3 flyovers, 2 underpasses, and full utility relocation. Funded under NHDP Phase VII.",
-    "status": "OPEN",
-    "awarded_to": null,
-    "created_at": "2026-06-04T20:34:06.355698Z"
+    "status": "AWARDED",
+    "awarded_to": "CONT-LNT",
+    "created_at": "2026-06-04T20:34:06.355698Z",
+    "awarded_at": "2026-06-06T10:55:59.802859Z",
+    "awarded_bid_cr": 1050.0,
+    "awarded_contractor_name": "L&T Construction Ltd"
   },
   "TND-MCR2": {
     "tender_id": "TND-MCR2",

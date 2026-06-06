@@ -324,5 +324,40 @@ class InfraAgent:
             "text":     notice_text,
         }
 
+    def extract_project_info(self, text: str) -> dict:
+        """
+        Uses the LLM to extract the project name and location from OCR text.
+        """
+        if not self.llm:
+            return {"project_name": None, "location": None}
+
+        prompt = (
+            f"<s>[INST] You are an AI assistant. Extract the specific 'Project Name' "
+            f"and 'Geographic Location' from the following text. Be very specific with the location.\n\n"
+            f"TEXT:\n{text[:1500]}\n\n"
+            f"Respond ONLY with a JSON object containing keys 'project_name' and 'location'. "
+            f"Do not include any other text or markdown. [/INST]"
+        )
+
+        try:
+            output = self.llm(prompt, max_tokens=150, stop=["</s>"], echo=False)
+            response_text = output["choices"][0]["text"].strip()
+            
+            # Simple parsing of the JSON response
+            import json
+            import re
+            
+            # Try to find JSON block
+            json_match = re.search(r'\{.*\}', response_text, re.DOTALL)
+            if json_match:
+                data = json.loads(json_match.group(0))
+                return {
+                    "project_name": data.get("project_name"),
+                    "location": data.get("location")
+                }
+        except Exception as e:
+            print(f"[agent] Failed to extract project info: {e}")
+            
+        return {"project_name": None, "location": None}
 
 agent = InfraAgent()

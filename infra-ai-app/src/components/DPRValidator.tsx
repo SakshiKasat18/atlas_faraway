@@ -48,6 +48,7 @@ export function DPRValidator({ projectId }: Props) {
   const [result, setResult] = useState<AnalyzeDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [existingDpr, setExistingDpr] = useState<DprRecord | null>(null);
+  const [googleMapsUrl, setGoogleMapsUrl] = useState("");
   const { bump } = useGovernanceEvents();
 
   useEffect(() => {
@@ -74,6 +75,7 @@ export function DPRValidator({ projectId }: Props) {
     const fd = new FormData();
     fd.append("file", file);
     if (projectId) fd.append("project_id", projectId);
+    if (googleMapsUrl.trim()) fd.append("google_maps_url", googleMapsUrl.trim());
     try {
       const r = await fetch(`${API_BASE}/analyze-doc`, { method: "POST", body: fd });
       if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
@@ -123,17 +125,31 @@ export function DPRValidator({ projectId }: Props) {
       )}
 
       {!isUploading && !result && !error && (
-        <label className="block">
-          <input type="file" accept="application/pdf" className="hidden" onChange={(e) => e.target.files?.[0] && handle(e.target.files[0])} />
-          <div className="border-2 border-dashed border-[color:var(--border-strong)] rounded-xl py-12 flex flex-col items-center justify-center cursor-pointer hover:border-[color:var(--primary)] hover:bg-[color:var(--primary-soft)] transition-all">
-            <Upload className="w-6 h-6 text-[color:var(--muted)] mb-3" />
-            <p className="text-sm font-semibold">{existingDpr ? "Upload an updated DPR" : "Upload a Daily Progress Report"}</p>
-            <p className="text-xs text-[color:var(--muted)] mt-1">PDF · Tesseract OCR + percentage extraction</p>
-            <p className="text-[10px] text-[color:var(--muted-2)] mt-3">
-              {projectId ? `Will be saved as DPR for ${projectId}` : "Select a project on the left to save extraction"}
-            </p>
+        <div className="space-y-4">
+          <div className="surface-elev p-4">
+            <p className="text-xs font-semibold mb-2">Optional: Manual Location Override</p>
+            <input 
+              type="text" 
+              placeholder="Paste Google Maps URL here (e.g. https://maps.google.com/?q=28.25,77.06)"
+              className="w-full bg-[color:var(--surface)] border border-[color:var(--border)] rounded px-3 py-2 text-xs focus:outline-none focus:border-[color:var(--primary)]"
+              value={googleMapsUrl}
+              onChange={(e) => setGoogleMapsUrl(e.target.value)}
+            />
+            <p className="text-[10px] text-[color:var(--muted)] mt-1">If empty, AI will autonomously locate the project from the DPR.</p>
           </div>
-        </label>
+
+          <label className="block">
+            <input type="file" accept="application/pdf" className="hidden" onChange={(e) => e.target.files?.[0] && handle(e.target.files[0])} />
+            <div className="border-2 border-dashed border-[color:var(--border-strong)] rounded-xl py-12 flex flex-col items-center justify-center cursor-pointer hover:border-[color:var(--primary)] hover:bg-[color:var(--primary-soft)] transition-all">
+              <Upload className="w-6 h-6 text-[color:var(--muted)] mb-3" />
+              <p className="text-sm font-semibold">{existingDpr ? "Upload an updated DPR" : "Upload Detailed Project Report (DPR)"}</p>
+              <p className="text-xs text-[color:var(--muted)] mt-1">PDF · Tesseract OCR + percentage extraction</p>
+              <p className="text-[10px] text-[color:var(--muted-2)] mt-3">
+                {projectId ? `Will be saved as DPR for ${projectId}` : "Will automatically register new project if no existing project is selected"}
+              </p>
+            </div>
+          </label>
+        </div>
       )}
 
       {isUploading && (

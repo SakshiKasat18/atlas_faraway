@@ -38,9 +38,36 @@ def _score_candidate(line, pct_value):
     return score
 
 
-def extract_reported_progress(pdf_path):
+def extract_reported_progress(pdf_path, target_date_str=None):
     pdf_path = Path(pdf_path)
     text = _ocr_pdf(pdf_path)
+    
+    # 1. Timeline Extractor Mode (DPR Master Schedule)
+    if target_date_str:
+        target_lower = target_date_str.lower()
+        for line in text.splitlines():
+            if target_lower in line.lower():
+                # Look for a percentage on this specific timeline line
+                m = PCT_PATTERN.search(line)
+                if m:
+                    try:
+                        val = float(m.group(1))
+                        from agent import agent
+                        project_info = agent.extract_project_info(text)
+                        return {
+                            "extracted": True,
+                            "reported_progress_pct": val,
+                            "confidence_score": 10.0,  # Exact date match is high confidence
+                            "matched_line": line.strip(),
+                            "all_candidates": [{"value": val, "score": 10.0, "line": line.strip()}],
+                            "text_excerpt": text[:800],
+                            "project_name": project_info.get("project_name"),
+                            "location": project_info.get("location")
+                        }
+                    except ValueError:
+                        pass
+                        
+    # 2. Fallback Mode (Old logic: find highest scored progress keyword)
     candidates = []
     for line in text.splitlines():
         for m in PCT_PATTERN.finditer(line):
@@ -52,15 +79,26 @@ def extract_reported_progress(pdf_path):
             if score <= 0:
                 continue
             candidates.append({"value": val, "score": score, "line": line.strip()})
+            
     if not candidates:
+        from agent import agent
+        project_info = agent.extract_project_info(text)
         return {
             "extracted": False,
-            "reason": "No progress-keyword line with a valid percentage found",
+            "reason": f"Target date '{target_date_str}' not found, and no valid fallback progress found",
             "text_excerpt": text[:800],
             "candidates": [],
+            "project_name": project_info.get("project_name"),
+            "location": project_info.get("location")
         }
+        
     candidates.sort(key=lambda c: (-c["score"], -c["value"]))
     best = candidates[0]
+    
+    # Extract project info using LLM
+    from agent import agent
+    project_info = agent.extract_project_info(text)
+    
     return {
         "extracted": True,
         "reported_progress_pct": best["value"],
@@ -68,6 +106,8 @@ def extract_reported_progress(pdf_path):
         "matched_line": best["line"],
         "all_candidates": candidates[:10],
         "text_excerpt": text[:800],
+        "project_name": project_info.get("project_name"),
+        "location": project_info.get("location")
     }
 
 

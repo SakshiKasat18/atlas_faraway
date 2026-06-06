@@ -226,13 +226,14 @@ export async function fetchNcri(projectId: string): Promise<NcriData> {
 }
 
 // Cache-bust key — changes every session so fresh satellite scans always load
-const _CACHE_KEY = Date.now();
+// (Updated to trigger an HMR refresh for the new images!)
+const _CACHE_KEY = Date.now() + 2000;
 
 export function assetUrl(path: string | null | undefined): string | null {
   if (!path) return null;
   if (path.startsWith("http")) return path;
-  // Append cache-buster so browser doesn't serve stale PNGs after a new scan
-  return `${API_BASE}${path}?v=${_CACHE_KEY}`;
+  // Use Math.random() to guarantee cache bust every single render
+  return `${API_BASE}${path}?v=${Math.random()}`;
 }
 
 export async function fetchTenders(): Promise<{ tenders: Tender[] }> {

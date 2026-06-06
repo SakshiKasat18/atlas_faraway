@@ -78,14 +78,15 @@ export function SiteGuard({ projectId }: Props) {
       </header>
 
       {!result && !isUploading && !error && (
-        <label className="block">
+        <label className="block group">
           <input type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && handleAnalysis(e.target.files[0])} />
-          <div className="border-2 border-dashed border-[color:var(--border-strong)] rounded-xl py-12 flex flex-col items-center justify-center cursor-pointer hover:border-[color:var(--primary)] hover:bg-[color:var(--primary-soft)] transition-all">
-            <Upload className="w-6 h-6 text-[color:var(--muted)] mb-3" />
-            <p className="text-sm font-semibold">Upload a site photo</p>
-            <p className="text-xs text-[color:var(--muted)] mt-1">JPG or PNG · runs YOLO PPE classifier</p>
-            <p className="text-[10px] text-[color:var(--muted-2)] mt-3">
-              {projectId ? `Will be attributed to ${projectId}` : "No project selected — analysis unattributed"}
+          <div className="relative border border-dashed border-[color:var(--border-strong)] rounded-xl py-14 flex flex-col items-center justify-center cursor-pointer overflow-hidden transition-all duration-300 hover:border-[color:var(--primary)] hover:bg-[color:var(--primary-soft)] hover:shadow-[0_0_30px_rgba(0,229,255,0.15)]">
+            <div className="absolute inset-0 bg-gradient-to-b from-[color:var(--primary-soft)] to-transparent opacity-0 group-hover:opacity-20 transition-opacity duration-500"></div>
+            <Upload className="w-7 h-7 text-[color:var(--muted)] mb-4 group-hover:text-[color:var(--primary)] transition-colors duration-300 group-hover:scale-110" />
+            <p className="text-sm font-bold tracking-wide group-hover:text-[color:var(--primary)] transition-colors">UPLOAD SECURE FEED</p>
+            <p className="text-xs text-[color:var(--muted)] mt-1.5 font-mono opacity-70">JPG / PNG · AI PPE SCANNER LIVE</p>
+            <p className="text-[10px] text-[color:var(--muted-2)] mt-4 font-mono uppercase tracking-widest">
+              {projectId ? `TARGET: ${projectId}` : "NO TARGET SPECIFIED"}
             </p>
           </div>
         </label>

@@ -50,6 +50,7 @@ function SwipeSlider({
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState(50);
+  const [widthPx, setWidthPx] = useState(0);
   const dragging = useRef(false);
   const [hintVisible, setHintVisible] = useState(true);
 
@@ -59,6 +60,17 @@ function SwipeSlider({
     if (!el) return 50;
     const { left, width } = el.getBoundingClientRect();
     return clamp(((clientX - left) / width) * 100);
+  }, []);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    setWidthPx(el.getBoundingClientRect().width);
+    const ro = new ResizeObserver(entries => {
+      setWidthPx(entries[0].contentRect.width);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
   }, []);
 
   useEffect(() => {
@@ -89,14 +101,23 @@ function SwipeSlider({
   return (
     <div
       ref={containerRef}
-      className="relative w-full h-72 select-none overflow-hidden rounded-xl border border-[color:var(--border)] bg-black cursor-col-resize"
+      className="relative w-full h-[500px] select-none overflow-hidden rounded-xl border border-[color:var(--border)] bg-black cursor-col-resize"
       onMouseDown={(e) => { dragging.current = true; setHintVisible(false); setPos(getPos(e.clientX)); }}
       onTouchStart={(e) => { dragging.current = true; setHintVisible(false); setPos(getPos(e.touches[0].clientX)); }}
       style={{ touchAction: "none" }}
     >
-      <img src={afterSrc} alt="Current" className="absolute inset-0 w-full h-full object-cover" draggable={false} />
-      <div className="absolute inset-0 overflow-hidden" style={{ width: `${pos}%` }}>
-        <img src={beforeSrc} alt="Baseline" className="absolute inset-0 w-full h-full object-cover" draggable={false} />
+      <div 
+        className="absolute inset-0 w-full h-full bg-cover bg-center" 
+        style={{ backgroundImage: `url(${afterSrc})` }} 
+      />
+      <div className="absolute inset-y-0 left-0 overflow-hidden" style={{ width: `${pos}%` }}>
+        <div 
+          className="absolute inset-y-0 left-0 bg-cover bg-center" 
+          style={{ 
+            width: widthPx > 0 ? `${widthPx}px` : '100vw', 
+            backgroundImage: `url(${beforeSrc})` 
+          }} 
+        />
       </div>
       <div className="absolute inset-y-0 w-0.5 bg-white shadow-[0_0_12px_3px_rgba(255,255,255,0.6)]" style={{ left: `${pos}%`, transform: "translateX(-50%)" }} />
       <div className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-9 h-9 rounded-full bg-white shadow-xl flex items-center justify-center z-10 border-2 border-[color:var(--primary)]" style={{ left: `${pos}%` }}>
@@ -186,9 +207,12 @@ function ImagePanel({ title, sub, src, highlight }: { title: string; sub?: strin
         {sub && <p className="text-[10px] text-[color:var(--muted-2)] font-mono truncate ml-3">{sub}</p>}
       </div>
       {src ? (
-        <img src={src} alt={title} className="w-full h-64 object-cover" />
+        <div 
+          className="w-full h-[500px] bg-cover bg-center" 
+          style={{ backgroundImage: `url(${src})` }} 
+        />
       ) : (
-        <div className="h-64 flex items-center justify-center text-[color:var(--muted-2)] text-xs">no image</div>
+        <div className="h-[500px] flex items-center justify-center text-[color:var(--muted-2)] text-xs">no image</div>
       )}
     </div>
   );
@@ -259,7 +283,7 @@ export function SatelliteView({ projectId }: Props) {
         <div className="flex items-center gap-2 text-[color:var(--muted)] text-sm">
           <ScanLine className="w-4 h-4 animate-pulse" /> Loading satellite data…
         </div>
-        <div className="skeleton h-72 w-full rounded-xl" />
+        <div className="skeleton h-[500px] w-full rounded-xl" />
         <div className="grid grid-cols-3 gap-3">{[...Array(3)].map((_, i) => <div key={i} className="skeleton h-20 rounded-lg" />)}</div>
       </div>
     );
@@ -490,13 +514,13 @@ export function SatelliteView({ projectId }: Props) {
                     <div className={`grid gap-0 ${analysisBaselineSrc ? "grid-cols-2" : "grid-cols-1"}`}>
                       {analysisBaselineSrc && (
                         <div className="relative">
-                          <img src={analysisBaselineSrc} alt="baseline analysis" className="w-full h-40 object-cover" />
+                          <img src={analysisBaselineSrc} alt="baseline analysis" className="w-full h-[300px] object-cover" />
                           <div className="absolute bottom-1 left-2 text-[9px] font-bold uppercase tracking-widest bg-black/60 text-green-400 px-2 py-0.5 rounded-full">Baseline</div>
                         </div>
                       )}
                       {analysisOverlaySrc && (
                         <div className="relative">
-                          <img src={analysisOverlaySrc} alt="current analysis" className="w-full h-40 object-cover" />
+                          <img src={analysisOverlaySrc} alt="current analysis" className="w-full h-[300px] object-cover" />
                           <div className="absolute bottom-1 left-2 text-[9px] font-bold uppercase tracking-widest bg-black/60 text-red-400 px-2 py-0.5 rounded-full">
                             {layer === "transitions" ? "Δ Change Map" : "Current"}
                           </div>
@@ -507,7 +531,7 @@ export function SatelliteView({ projectId }: Props) {
                 )}
               </>
             ) : (
-              <div className="h-60 rounded-xl border border-[color:var(--border)] bg-black/30 flex items-center justify-center text-[color:var(--muted)] text-sm">
+              <div className="h-[500px] rounded-xl border border-[color:var(--border)] bg-black/30 flex items-center justify-center text-[color:var(--muted)] text-sm">
                 No imagery — click Refresh to run a satellite scan
               </div>
             )
