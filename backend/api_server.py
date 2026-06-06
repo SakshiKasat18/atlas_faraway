@@ -41,28 +41,21 @@ def analyze_project(req: AnalyzeRequest):
     )
     
     # STEP 1: INGEST DOCUMENT INTO RAG
-    print("[1] Chunking and embedding the uploaded DPR document...")
-    doc = Document(page_content=req.dpr_text, metadata={"source": "Uploaded_DPR"})
-    text_splitter = RecursiveCharacterTextSplitter(chunk_size=500, chunk_overlap=50)
-    chunks = text_splitter.split_documents([doc])
+    print("[1] Ingesting document into RAG...")
+    text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
+    chunks = text_splitter.create_documents([req.dpr_text])
     
-    # For a real system we'd use a unique collection ID per project, but for MVP we overwrite/add
-    temp_db = Chroma.from_documents(chunks, embeddings)
+    # CRITICAL FIX: Ensure complete isolation between API requests
+    import uuid
+    collection_id = f"project_{uuid.uuid4().hex}"
+    temp_db = Chroma.from_documents(chunks, embeddings, collection_name=collection_id)
     
-    # STEP 2: USE RAG TO ANSWER THE 9 CAG AUDIT QUESTIONS
-    print("[2] RAG Engine scanning document for risk factors...")
+    # STEP 2: USE RAG TO ANSWER THE 58 CAG AUDIT QUESTIONS
+    print("[2] RAG Engine scanning document for risk factors (58 Enterprise Parameters)...")
     
-    # We define the 9 questions the XGBoost model needs answered
-    violation_checks = {
-        "violations.planning_and_dpr.faulty_topographical_survey": "Is the topographical survey faulty, inadequate, or missing?",
-        "violations.planning_and_dpr.unplanned_utility_shifting": "Are there issues with unbudgeted utility shifting, like water or electrical lines?",
-        "violations.clearances_and_land.land_acquisition_incomplete": "Is land acquisition incomplete, or are there protests or stays regarding land?",
-        "violations.clearances_and_land.missing_forest_clearance": "Is the formal forest clearance missing or delayed?",
-        "violations.clearances_and_land.missing_environmental_clearance": "Is the environmental clearance or Form 1A missing?",
-        "violations.financial_and_tendering.ineligible_bidder_awarded": "Was an ineligible bidder awarded the contract?",
-        "violations.financial_and_tendering.ccea_scrutiny_bypassed": "Was CCEA scrutiny bypassed?",
-        "violations.financial_and_tendering.toll_management_system_noncompliant": "Is the toll management system non-compliant?"
-    }
+    # We dynamically load the 58 questions the XGBoost model needs answered
+    from violations_schema import VIOLATIONS_DICT
+    violation_checks = VIOLATIONS_DICT
     
     extracted_features = {
         "budget_cr": req.budget_cr,
@@ -72,18 +65,19 @@ def analyze_project(req: AnalyzeRequest):
     evidence_log = []
     
     for feature_key, question in violation_checks.items():
-        results = temp_db.similarity_search(question, k=1)
-        evidence_text = results[0].page_content.lower() if results else ""
+        # Reduce k to 3 to avoid pulling noisy Table of Contents pages
+        results = temp_db.similarity_search(question, k=3)
+        evidence_text = " ".join([r.page_content.lower() for r in results]) if results else ""
         
-        # NLP Heuristic: If the retrieved text contains strong negative/risk words regarding the topic, flag as 1 (Violation)
-        risk_keywords = ["missing", "delayed", "incomplete", "unbudgeted", "unplanned", "protests", "stay order", "not been secured", "bypassed", "non-compliant", "faulty", "underestimated"]
+        # Strict NLP Heuristic: Only flag if explicit legal failure phrases are found
+        risk_keywords = ["has been delayed", "failure to obtain", "not obtained", "is pending", "stay order", "unauthorized subcontracting", "substandard material", "clearance missing", "was rejected", "severe non-compliance", "objection raised", "discrepancy found", "critical error", "high risk", "fraud"]
         
         is_violation = 0
-        if any(word in evidence_text for word in risk_keywords):
+        if any(phrase in evidence_text for phrase in risk_keywords):
             is_violation = 1
             evidence_log.append(f"Risk Found: {feature_key.split('.')[-1].replace('_', ' ').title()} - '{results[0].page_content.strip()}'")
             
-        extracted_features[feature_key] = is_violation
+        extracted_features[f"violations.{feature_key}"] = is_violation
 
     # STEP 3: FEED EXTRACTED FEATURES INTO XGBOOST
     print("[3] Feeding RAG-extracted features into isolated XGBoost process...")
