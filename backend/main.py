@@ -460,6 +460,55 @@ async def analyze_doc(
     }
 
 
+@app.post("/scan-dpr")
+async def scan_dpr(file: UploadFile = File(...)):
+    temp_path = STATIC_DIR / f"scan_{file.filename}"
+    with open(temp_path, "wb") as buffer:
+        import shutil
+        shutil.copyfileobj(file.file, buffer)
+        
+    try:
+        from pypdf import PdfReader
+        import re
+        import requests
+        
+        reader = PdfReader(str(temp_path))
+        total_pages = len(reader.pages)
+        pages_to_read = min(total_pages, 300)
+        extracted_text = ""
+        for i in range(pages_to_read):
+            page_text = reader.pages[i].extract_text()
+            if page_text:
+                extracted_text += page_text + "\n"
+                
+        budget_match = re.search(r'(?:Rs|INR|₹)\.?\s*([\d,\.]+)\s*(?:Crore|Cr)', extracted_text, re.IGNORECASE)
+        time_match = re.search(r'(?:delay|gap).*?([\d]+)\s*(?:months|Months)', extracted_text, re.IGNORECASE)
+        
+        try:
+            extracted_budget = float(budget_match.group(1).replace(',', '')) if budget_match else 500.0
+        except ValueError:
+            extracted_budget = 500.0
+            
+        extracted_time = int(time_match.group(1)) if time_match else 12
+        
+        payload = {
+            "department": "Urban Transport / Metro Rail",
+            "budget_cr": extracted_budget,
+            "time_gap_months": extracted_time, 
+            "dpr_text": extracted_text
+        }
+        
+        # Forward to the isolated API server
+        url = "http://localhost:8001/analyze"
+        response = requests.post(url, json=payload)
+        response.raise_for_status()
+        
+        return response.json()
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @app.post("/analyze-forensics")
 async def analyze_forensics(
     file: UploadFile = File(...),

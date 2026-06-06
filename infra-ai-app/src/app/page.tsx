@@ -6,7 +6,7 @@ import { GovernanceEventsProvider } from "@/lib/governanceEvents";
 import { MountedTab } from "@/components/MountedTab";
 import { ProjectsRail } from "@/components/ProjectsRail";
 import { SatelliteView } from "@/components/SatelliteView";
-import { DPRValidator } from "@/components/DPRValidator";
+import { FraudAnalytics } from "@/components/FraudAnalytics";
 import { SiteGuard } from "@/components/SiteGuard";
 import { TruthLens } from "@/components/TruthLens";
 import { ContractorTrust } from "@/components/ContractorTrust";
@@ -116,7 +116,7 @@ export default function Home() {
 
               <div className="p-8 max-w-6xl">
                 <MountedTab active={tab === "satellite"}><SatelliteView projectId={current.id} /></MountedTab>
-                <MountedTab active={tab === "dpr"}><DPRValidator projectId={current.id} /></MountedTab>
+                <MountedTab active={tab === "dpr"}><FraudAnalytics projectId={current.id} /></MountedTab>
                 <MountedTab active={tab === "ppe"}><SiteGuard projectId={current.id} /></MountedTab>
                 <MountedTab active={tab === "forensics"}><TruthLens projectId={current.id} /></MountedTab>
                 <MountedTab active={tab === "governance"}><ContractorTrust projectId={current.id} /></MountedTab>

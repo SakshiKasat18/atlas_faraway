@@ -305,6 +305,14 @@ export interface GstinVerification {
   source?: string;
 }
 
+export async function analyzeDpr(file: File): Promise<any> {
+  const form = new FormData();
+  form.append("file", file);
+  const r = await fetch(`${API_BASE}/scan-dpr`, { method: "POST", body: form });
+  if (!r.ok) throw new Error(`analyzeDpr: ${r.status}`);
+  return r.json();
+}
+
 export async function verifyGstin(gstin: string): Promise<GstinVerification> {
   const form = new FormData();
   form.append("gstin", gstin.trim().toUpperCase());
