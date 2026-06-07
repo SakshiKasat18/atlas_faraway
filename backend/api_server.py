@@ -84,13 +84,15 @@ def analyze_project(req: AnalyzeRequest):
     
     import subprocess
     import json
+    import sys
     
     # Run XGBoost in an entirely isolated memory space to avoid macOS ARM64 OpenMP Segfaults
     try:
         payload_str = json.dumps(extracted_features)
         result_str = subprocess.check_output(
-            ["python", "predict_xgboost.py", payload_str],
-            text=True
+            [sys.executable, "predict_xgboost.py", payload_str],
+            text=True,
+            cwd=os.path.dirname(os.path.abspath(__file__))
         )
         xgb_result = json.loads(result_str.strip())
         
