@@ -1,5 +1,7 @@
 import os
+import sys
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
+_BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 import joblib
@@ -33,7 +35,11 @@ def analyze_project(req: AnalyzeRequest):
     print(f"\n--- New Request Received for {req.department} ---")
     
     print("[*] Booting up InfraAI Backend Engines dynamically...")
-    embeddings = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
+    embeddings = HuggingFaceEmbeddings(
+        model_name="all-MiniLM-L6-v2",
+        model_kwargs={"device": "cpu"},
+        encode_kwargs={"normalize_embeddings": True},
+    )
     vector_db = Chroma(
         collection_name="infra_dpr_collection",
         embedding_function=embeddings,
@@ -89,8 +95,9 @@ def analyze_project(req: AnalyzeRequest):
     try:
         payload_str = json.dumps(extracted_features)
         result_str = subprocess.check_output(
-            ["python", "predict_xgboost.py", payload_str],
-            text=True
+            [sys.executable, "predict_xgboost.py", payload_str],
+            text=True,
+            cwd=_BACKEND_DIR
         )
         xgb_result = json.loads(result_str.strip())
         
