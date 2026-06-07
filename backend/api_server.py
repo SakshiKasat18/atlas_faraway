@@ -107,12 +107,12 @@ def analyze_project(req: AnalyzeRequest):
         print(f"[!] Subprocess Error: {e}")
         raise HTTPException(status_code=500, detail="XGBoost Core Error")
         
-    print(f"--> Final Verdict: {'APPROVED' if prediction == 1 else 'REJECTED'}")
+    print(f"--> Final Verdict: {'LOW RISK' if prediction == 1 else 'HIGH RISK'}")
     
     # Return everything to the React Frontend
     return {
         "department": req.department,
-        "status": "APPROVED" if prediction == 1 else "REJECTED",
+        "risk_level": "LOW_RISK" if prediction == 1 else "HIGH_RISK",
         "approval_probability": round(approval_chance, 2),
         "rejection_probability": round(rejection_chance, 2),
         "critical_evidence_found": evidence_log,
