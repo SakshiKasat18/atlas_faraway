@@ -45,3 +45,6 @@ temp_ela.jpg
 !backend/satellite_cache/*.png
 !backend/satellite_cache/*.json
 backend/.env
+backend/chroma_db/
+backend/server.log
+backend/cppp_historical_training_data.json
