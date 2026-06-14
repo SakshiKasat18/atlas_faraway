@@ -204,17 +204,20 @@ function BidTableRow({
             <span className="text-[12px] font-semibold">{bid.contractor_name}</span>
             {bid.eligibility === "REJECTED" && (
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-[color:var(--danger-soft)] text-[color:var(--danger)]">
-                <Ban className="w-2.5 h-2.5" /> Auto-Rejected
+                <Ban className="w-2.5 h-2.5" /> Disqualified
               </span>
             )}
             {isRecommended && (
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-[color:var(--success-soft)] text-[color:var(--success)]">
-                AI Recommended
+                Recommended
               </span>
             )}
           </div>
           <div className="flex items-center gap-1.5 flex-wrap">
-            {bid.flags.map((f) => <FlagPill key={f} flag={f} />)}
+            {bid.flags.slice(0, 2).map((f) => <FlagPill key={f} flag={f} />)}
+            {bid.flags.length > 2 && (
+              <span className="text-[9px] text-[color:var(--muted)] font-semibold">+{bid.flags.length - 2} more</span>
+            )}
             <span className="text-[10px] text-[color:var(--muted-2)]">{bid.years_of_experience}yr exp</span>
           </div>
         </div>
@@ -286,7 +289,7 @@ function RecommendationBanner({ rec }: { rec: TenderRecommendation }) {
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 mb-1.5 flex-wrap">
             <span className="text-[11px] font-bold uppercase tracking-widest" style={{ color }}>
-              InfraAI Procurement Recommendation
+              Atlas Assessment
             </span>
             <span
               className="text-[9px] font-bold uppercase px-2 py-0.5 rounded border"
@@ -322,7 +325,7 @@ function AwardModal({ bid, tender, onConfirm, onCancel, loading }: {
             <div>
               <h3 className="text-base font-semibold">Confirm Contract Award</h3>
               <p className="text-[11px] text-[color:var(--muted)] mt-0.5">
-                This award will be permanently recorded in the InfraAI audit ledger and cannot be undone.
+                This award will be permanently recorded in the Atlas Assurance audit ledger and cannot be undone.
               </p>
             </div>
             <button onClick={onCancel} className="text-[color:var(--muted)] hover:text-[color:var(--foreground)] p-1">
@@ -769,7 +772,7 @@ function BidSubmissionPanel({
                     <p className="text-[10px] leading-relaxed" style={{
                       color: (gstResult.ncri.violation_count ?? 0) > 0 ? "var(--danger)" : "var(--success)"
                     }}>
-                      InfraAI Ledger: <strong>{gstResult.ncri.project_name}</strong>
+                      Atlas Ledger: <strong>{gstResult.ncri.project_name}</strong>
                       {" · "}NCRI Score: <strong>{gstResult.ncri.ncri_score}/100</strong>
                       {" · "}{gstResult.ncri.violation_count} violations
                     </p>
@@ -820,10 +823,10 @@ function BidSubmissionPanel({
             <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-[color:var(--primary-soft)] border border-[color:var(--primary)]/20">
               <ShieldCheck className="w-4 h-4 text-[color:var(--primary)] shrink-0 mt-0.5" />
               <p className="text-[11px] text-[color:var(--muted)] leading-relaxed">
-                Your <strong className="text-[color:var(--foreground)]">GSTIN is validated against the government registry</strong>.
-                The company name is fetched from official records — not self-reported.
-                Your NCRI score is also automatically fetched. You cannot override either.
-                Minimum NCRI required: <strong className="text-[color:var(--foreground)]">{tender.min_ncri_required}/100</strong>.
+                GSTIN verified.
+                {" "}Contractor identity is sourced from the government registry — not self-reported.
+                {" "}NCRI eligibility and violation history are automatically validated.
+                {" "}Minimum NCRI required: <strong className="text-[color:var(--foreground)]">{tender.min_ncri_required}/100</strong>.
               </p>
             </div>
           </div>
@@ -985,7 +988,7 @@ function BidSubmissionPanel({
               </p>
               <p className="text-[11px] text-[color:var(--muted)] leading-relaxed">
                 I hereby certify that the information provided is accurate and complete. I understand that my NCRI
-                score has been auto-fetched from the InfraAI governance ledger and cannot be disputed. I acknowledge
+                score has been auto-fetched from the Atlas Assurance governance ledger and cannot be disputed. I acknowledge
                 that any false declaration is liable for blacklisting under applicable procurement rules.
               </p>
               <button
@@ -1262,7 +1265,7 @@ export function TenderRegistry() {
             </div>
             <span className="text-[13px] font-bold tracking-tight">Tender Registry</span>
           </div>
-          <p className="text-[10px] text-[color:var(--muted)] ml-9">NCRI-gated procurement</p>
+          <p className="text-[10px] text-[color:var(--muted)] ml-9">Evidence-driven procurement</p>
           <div className="mt-3 grid grid-cols-3 gap-1.5 text-center">
             {[
               { label: "Open", value: openCount, color: "var(--success)" },
@@ -1301,9 +1304,9 @@ export function TenderRegistry() {
         {/* Main header */}
         <header className="px-8 py-3.5 border-b border-[color:var(--border)] bg-[color:var(--surface)] flex items-center justify-between gap-4 shrink-0">
           <div>
-            <h1 className="text-[14px] font-bold">NCRI-Gated Procurement Portal</h1>
+            <h1 className="text-[14px] font-bold">Procurement Intelligence</h1>
             <p className="text-[11px] text-[color:var(--muted)] mt-0.5">
-              Contractor reliability scores automatically gate every bid. Fraud history is immutable.
+              Atlas continuously updates contractor eligibility using assurance findings, violation history, and NCRI reliability scores.
             </p>
           </div>
           <div className="flex items-center gap-2">
