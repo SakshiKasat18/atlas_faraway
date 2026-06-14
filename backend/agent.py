@@ -1,7 +1,7 @@
 """
 agent.py
 ========
-InfraAI Governance — Notice Generation Engine
+Atlas Assurance — Notice Generation Engine
 
 Two-tier notice generation strategy:
   Tier 1 (preferred) : Local Mistral-7B GGUF via llama-cpp, with category-specific
