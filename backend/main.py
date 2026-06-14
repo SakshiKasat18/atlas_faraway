@@ -1,9 +1,17 @@
+from __future__ import annotations
+
 import datetime
 import json
 import os
 import shutil
+import subprocess
+import sys
+import uuid
 from pathlib import Path
 from typing import Any, Optional
+
+os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
+_BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
 
 import requests
 from dotenv import load_dotenv
@@ -44,6 +52,7 @@ from satellite import (
     PROJECTS,
     analyze_project,
     get_satellite_alerts,
+    reload_projects_from_registry,
     save_dpr_record,
 )
 from indian_heuristics import verify_hardhat
@@ -58,6 +67,20 @@ from bidding_engine import (
     seed_demo_data,
 )
 from gstin_verifier import verify_contractor
+import policy_loader
+import digital_twin
+import context_adjustment
+import orchestrator
+import cross_evidence
+
+
+def _get_projects() -> dict:
+    """
+    Single Source of Truth for project discovery.
+    Always reads from policy_loader (projects_registry.json).
+    Live after every hot-reload — never stale.
+    """
+    return policy_loader.get_projects_registry()
 
 VIOLATION_LABELS = {"NO-Safety Vest", "NO-Hardhat", "NO-Mask", "NO-Gloves", "NO-Goggles", "Fall-Detected"}
 PPE_CONF_THRESHOLD = 0.40
@@ -82,6 +105,69 @@ PPE_MODEL = YOLO(str(PPE_WEIGHTS))
 seed_demo_data()
 
 
+@app.on_event("startup")
+async def _startup_load_policies() -> None:
+    """
+    Phase 0 — Load and validate all policy JSON files at server startup.
+    Phase 1 — Probe DPR dependencies and print runtime diagnostics.
+    """
+    policy_loader.load_all()
+    _probe_dpr_dependencies()
+    _print_startup_diagnostics()
+
+
+# ---------------------------------------------------------------------------
+# Part A — DPR dependency probe (runs once at startup, cached in module state)
+# ---------------------------------------------------------------------------
+
+_DPR_READY: bool = False
+_DPR_MISSING: list[str] = []
+
+_DPR_REQUIRED_PACKAGES = [
+    "langchain_community",
+    "chromadb",
+    "langchain_text_splitters",
+    "sentence_transformers",
+    "xgboost",
+]
+
+
+def _probe_dpr_dependencies() -> None:
+    """Import-probe each DPR package. Sets _DPR_READY and _DPR_MISSING."""
+    global _DPR_READY, _DPR_MISSING
+    import importlib
+    missing = []
+    for pkg in _DPR_REQUIRED_PACKAGES:
+        try:
+            importlib.import_module(pkg)
+        except ImportError:
+            missing.append(pkg)
+    _DPR_MISSING = missing
+    _DPR_READY   = len(missing) == 0
+
+
+def _print_startup_diagnostics() -> None:
+    """Print the Atlas Assurance Runtime Diagnostics banner to stdout."""
+    projects = policy_loader.get_projects_registry()
+    rules    = policy_loader.get_cross_evidence_rules()
+    dpr_status = "READY" if _DPR_READY else f"DEGRADED (missing: {_DPR_MISSING})"
+
+    print()
+    print("-" * 46)
+    print("Atlas Assurance — Runtime Diagnostics")
+    print("-" * 46)
+    print(f"Active Interpreter:            {sys.executable}")
+    print(f"Python Version:                {sys.version.split()[0]}")
+    print(f"DPR Engine:                    {dpr_status}")
+    print( "Satellite Engine:              READY")
+    print( "NCRI Engine:                   READY")
+    print( "Policy Loader:                 READY")
+    print(f"Projects Loaded:               {len(projects)}")
+    print(f"Cross-Evidence Rules Loaded:   {len(rules)}")
+    print("-" * 46)
+    print()
+
+
 def _load_ledger() -> dict:
     """Load audit_ledgers.json; return empty dict if file missing."""
     if LEDGER_PATH.exists():
@@ -96,34 +182,64 @@ def _save_ledger(ledger: dict) -> None:
 
 
 def _resolve_attribution(project_id, contractor, site):
+    """
+    Resolve project attribution from the live registry.
+    Uses _get_projects() (policy_loader) — always up-to-date after hot-reload.
+    """
     if project_id:
-        if project_id not in PROJECTS:
+        projects = _get_projects()
+        if project_id not in projects:
             raise HTTPException(status_code=404, detail=f"Unknown project_id: {project_id}")
-        p = PROJECTS[project_id]
+        p = projects[project_id]
         return {
             "project_id": project_id,
-            "contractor": contractor or p["contractor"],
-            "site": site or p["name"],
+            "contractor": contractor or p.get("contractor", ""),
+            "site":       site or p.get("name", ""),
         }
     return {
         "project_id": None,
         "contractor": contractor,
-        "site": site,
+        "site":       site,
     }
+
+@app.post("/admin/reload-policies")
+async def admin_reload_policies():
+    """
+    Hot-reload all policy JSON files from disk without restarting the server.
+    Also refreshes the satellite engine's PROJECTS dict so new registry
+    entries appear in /satellite-alerts immediately.
+    """
+    try:
+        policy_loader.reload()
+        reload_projects_from_registry()      # keep satellite PROJECTS in sync
+        return {
+            "status": "ok",
+            "message": "All policies reloaded and validated successfully.",
+        }
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
 
 
 @app.get("/")
 async def root():
+    projects = _get_projects()
     return {
-        "status": "InfraAI Backend Live",
+        "status": "Atlas Assurance Backend Live",
         "llm_ready": agent.is_ready(),
-        "registered_projects": list(PROJECTS.keys()),
+        "registered_projects": list(projects.keys()),
     }
 
 
 @app.get("/projects")
 async def list_projects():
-    return {pid: {k: v for k, v in p.items() if k != "bbox"} for pid, p in PROJECTS.items()}
+    """
+    Returns all projects from projects_registry.json (single source of truth).
+    Adding a project to the registry + calling /admin/reload-policies is the
+    only step needed to surface it here — no code changes required.
+    """
+    projects = _get_projects()
+    return {pid: {k: v for k, v in p.items() if k != "bbox"} for pid, p in projects.items()}
 
 
 @app.post("/analyze-site")
@@ -289,13 +405,14 @@ async def analyze_site(
         ledger = _load_ledger()
         
         # Ensure project exists in ledger before appending violations
-        if pid not in ledger and pid in PROJECTS:
+        if pid not in ledger:
+            p_data = _get_projects().get(pid, {})
             ledger[pid] = {
-                "project_name": PROJECTS[pid]["project_name"],
-                "contractor": PROJECTS[pid]["contractor"],
+                "project_name":     p_data.get("name", pid),
+                "contractor":       p_data.get("contractor", ""),
                 "active_violations": [],
-                "audit_ledger": [],
-                "timeline": []
+                "audit_ledger":     [],
+                "timeline":         [],
             }
             
         for lbl in violation_labels_list:
@@ -460,53 +577,390 @@ async def analyze_doc(
     }
 
 
+# ---------------------------------------------------------------------------
+# DPR ANALYSIS ENGINE — inlined from api_server.py (no separate server needed)
+# XGBoost runs in a subprocess to avoid macOS ARM64 OpenMP/PyTorch segfaults.
+# ---------------------------------------------------------------------------
+
+def _run_dpr_analysis(department: str, budget_cr: float, time_gap_months: int, dpr_text: str) -> dict:
+    """Core DPR risk analysis: ChromaDB RAG → 58 CAG violation checks → XGBoost prediction."""
+    from langchain_community.embeddings import HuggingFaceEmbeddings
+    from langchain_community.vectorstores import Chroma
+    from langchain_text_splitters import RecursiveCharacterTextSplitter
+    from violations_schema import VIOLATIONS_DICT
+
+    print(f"[DPR] Starting analysis for department={department}")
+
+    embeddings = HuggingFaceEmbeddings(
+        model_name="all-MiniLM-L6-v2",
+        model_kwargs={"device": "cpu"},
+        encode_kwargs={"normalize_embeddings": True},
+    )
+
+    # STEP 1: Ingest document into an isolated per-request ChromaDB collection
+    print("[DPR][1] Chunking and embedding document...")
+    text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
+    chunks = text_splitter.create_documents([dpr_text])
+    collection_id = f"project_{uuid.uuid4().hex}"
+    temp_db = Chroma.from_documents(chunks, embeddings, collection_name=collection_id)
+
+    # STEP 2: RAG — answer the 58 CAG audit questions via similarity search
+    print("[DPR][2] Running RAG against 58 CAG violation parameters...")
+    extracted_features: dict = {
+        "budget_cr": budget_cr,
+        "time_gap_months": time_gap_months,
+    }
+    evidence_log: list = []
+    risk_keywords = [
+        "has been delayed", "failure to obtain", "not obtained", "is pending",
+        "stay order", "unauthorized subcontracting", "substandard material",
+        "clearance missing", "was rejected", "severe non-compliance",
+        "objection raised", "discrepancy found", "critical error", "high risk", "fraud",
+    ]
+
+    for feature_key, question in VIOLATIONS_DICT.items():
+        results = temp_db.similarity_search(question, k=3)
+        evidence_text = " ".join([r.page_content.lower() for r in results]) if results else ""
+        is_violation = 0
+        if any(phrase in evidence_text for phrase in risk_keywords):
+            is_violation = 1
+            evidence_log.append(
+                f"Risk Found: {feature_key.split('.')[-1].replace('_', ' ').title()}"
+                f" - '{results[0].page_content.strip()}'"
+            )
+        extracted_features[f"violations.{feature_key}"] = is_violation
+
+    # STEP 3: XGBoost prediction in isolated subprocess (avoids OpenMP/PyTorch conflict)
+    # Pass a clean env with OpenMP guard flags to prevent SIGKILL (exit 120) when
+    # uvicorn has torch/onnx/pytorch loaded in the parent process address space.
+    print("[DPR][3] Running XGBoost prediction...")
+    payload_str = json.dumps(extracted_features)
+    _xgb_env = {
+        **os.environ,
+        "KMP_DUPLICATE_LIB_OK": "TRUE",
+        "OMP_NUM_THREADS": "1",
+        "MKL_NUM_THREADS": "1",
+        "OPENBLAS_NUM_THREADS": "1",
+        "VECLIB_MAXIMUM_THREADS": "1",
+        "NUMEXPR_NUM_THREADS": "1",
+    }
+    _xgb_proc = subprocess.run(
+        [sys.executable, "predict_xgboost.py", payload_str],
+        capture_output=True,
+        text=True,
+        cwd=_BACKEND_DIR,
+        env=_xgb_env,
+        timeout=120,
+    )
+    if _xgb_proc.returncode != 0:
+        raise RuntimeError(
+            f"predict_xgboost.py returned non-zero exit status {_xgb_proc.returncode}. "
+            f"stderr={_xgb_proc.stderr[:400]!r}"
+        )
+    result_str = _xgb_proc.stdout
+    xgb_result = json.loads(result_str.strip())
+    if "error" in xgb_result:
+        raise RuntimeError(xgb_result["error"])
+
+    prediction = xgb_result["prediction"]
+    approval_chance = xgb_result["approval_probability"]
+    rejection_chance = xgb_result["rejection_probability"]
+    print(f"[DPR] Verdict: {'LOW RISK' if prediction == 1 else 'HIGH RISK'}")
+
+    # STEP 4: Investigation Engine — group related findings into summaries
+    from investigation_engine import build_investigations
+    investigations = build_investigations(extracted_features, evidence_log)
+
+    return {
+        "department": department,
+        "risk_level": "LOW_RISK" if prediction == 1 else "HIGH_RISK",
+        "approval_probability": round(approval_chance, 2),
+        "rejection_probability": round(rejection_chance, 2),
+        # Preserved for backward compat — raw flat list as before
+        "critical_evidence_found": evidence_log,
+        # Structured findings (alias of evidence_log) for frontend consumption
+        "findings": evidence_log,
+        # New: correlated investigation summaries
+        "investigations": investigations,
+        "extracted_ml_features": extracted_features,
+    }
+
+
+@app.get("/health")
+def health_check():
+    """Atlas Assurance health check — returns full engine status and dependency readiness."""
+    projects = policy_loader.get_projects_registry()
+    rules    = policy_loader.get_cross_evidence_rules()
+    return {
+        "status":          "ok",
+        "interpreter":     sys.executable,
+        "python_version":  sys.version.split()[0],
+        "engines": {
+            "dpr": {
+                "status":               "ready" if _DPR_READY else "degraded",
+                "missing_dependencies": _DPR_MISSING,
+            },
+            "satellite":     "ready",
+            "ncri":          "ready",
+            "policy_loader": "ready",
+        },
+        "projects_loaded":              len(projects),
+        "cross_evidence_rules_loaded":  len(rules),
+    }
+
+
 @app.post("/scan-dpr")
-async def scan_dpr(file: UploadFile = File(...)):
+async def scan_dpr(
+    file: UploadFile = File(...),
+    project_id: Optional[str] = Form(...),
+):
+    """
+    Phase 1 — DPR Intelligence scan with Digital Twin persistence.
+
+    Requires project_id (validated against projects_registry).
+    Returns 503 if DPR dependencies are missing.
+    Returns 400 if project_id is absent or unknown.
+    On success: runs full pipeline, saves cycle-NNN.json, returns analysis + cycle_id.
+    """
+    import hashlib
+
+    # ── Part A: 503 guard ───────────────────────────────────────────────
+    if not _DPR_READY:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "DPR Engine unavailable",
+                "missing_dependencies": _DPR_MISSING,
+            },
+        )
+
+    # ── Part B: project_id validation ─────────────────────────────────────
+    if not project_id or not project_id.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="project_id is required. Select a project before uploading a DPR.",
+        )
+    projects = policy_loader.get_projects_registry()
+    if project_id not in projects:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown project_id: '{project_id}'. Valid IDs: {list(projects.keys())}",
+        )
+
+    # ── Read and hash the raw PDF bytes ──────────────────────────────────
+    raw_bytes  = await file.read()
+    sha256_hex = hashlib.sha256(raw_bytes).hexdigest()
+    uploaded_at = datetime.datetime.utcnow().isoformat() + "Z"
+
     temp_path = STATIC_DIR / f"scan_{file.filename}"
-    with open(temp_path, "wb") as buffer:
-        import shutil
-        shutil.copyfileobj(file.file, buffer)
-        
+    with open(temp_path, "wb") as buf:
+        buf.write(raw_bytes)
+
     try:
-        from pypdf import PdfReader
         import re
-        import requests
-        
+        from pypdf import PdfReader
+
         reader = PdfReader(str(temp_path))
-        total_pages = len(reader.pages)
-        pages_to_read = min(total_pages, 300)
+        pages_to_read = min(len(reader.pages), 300)
         extracted_text = ""
         for i in range(pages_to_read):
             page_text = reader.pages[i].extract_text()
             if page_text:
                 extracted_text += page_text + "\n"
-                
-        budget_match = re.search(r'(?:Rs|INR|₹)\.?\s*([\d,\.]+)\s*(?:Crore|Cr)', extracted_text, re.IGNORECASE)
-        time_match = re.search(r'(?:delay|gap).*?([\d]+)\s*(?:months|Months)', extracted_text, re.IGNORECASE)
-        
+
+        if len(extracted_text.strip()) < 500:
+            raise HTTPException(
+                status_code=422,
+                detail="Document too short for analysis. Please upload a full DPR (minimum 5 pages of text content).",
+            )
+
+        # ── Text truncation policy (200K chars) ─────────────────────────────
+        MAX_TEXT_CHARS      = 200_000
+        original_char_count = len(extracted_text)
+        text_truncated      = original_char_count > MAX_TEXT_CHARS
+        stored_text         = extracted_text[:MAX_TEXT_CHARS] if text_truncated else extracted_text
+        if text_truncated:
+            stored_text += (
+                f"\n\n[TRUNCATED: {original_char_count} total chars, "
+                f"{MAX_TEXT_CHARS} stored. "
+                f"Full text available in original PDF identified by sha256.]"
+            )
+
+        # ── Budget / time extraction (unchanged) ───────────────────────────
+        budget_match = re.search(
+            r'(?:Rs\.?|INR|\u20b9)\s*([\d,]+(?:\.\d+)?)\s*(?:Crore|Cr\.?)',
+            extracted_text, re.IGNORECASE,
+        )
+        time_match = re.search(
+            r'(?:delay(?:ed)?|gap).*?([\d]+)\s*(?:months?)',
+            extracted_text, re.IGNORECASE,
+        )
         try:
             extracted_budget = float(budget_match.group(1).replace(',', '')) if budget_match else 500.0
-        except ValueError:
+        except (ValueError, AttributeError):
             extracted_budget = 500.0
-            
         extracted_time = int(time_match.group(1)) if time_match else 12
-        
-        payload = {
-            "department": "Urban Transport / Metro Rail",
-            "budget_cr": extracted_budget,
-            "time_gap_months": extracted_time, 
-            "dpr_text": extracted_text
+
+        # ── Core DPR analysis (DPR logic completely unchanged) ──────────────
+        analysis = _run_dpr_analysis(
+            department="Infrastructure / Government Project",
+            budget_cr=extracted_budget,
+            time_gap_months=extracted_time,
+            dpr_text=extracted_text,
+        )
+
+        # ── Phase 2: Context Adjustment ────────────────────────────────
+        project_record = projects.get(project_id, {"id": project_id})
+        dpr_analysis_payload = {
+            "risk_score":         analysis.get("rejection_probability", 0),
+            "verdict":            analysis.get("risk_level"),
+            "budget_cr":          extracted_budget,
+            "time_gap_months":    extracted_time,
+            "investigations":     analysis.get("investigations", []),
+            "findings":           analysis.get("findings", []),
         }
-        
-        # Forward to the isolated API server
-        url = "http://localhost:8001/analyze"
-        response = requests.post(url, json=payload)
-        response.raise_for_status()
-        
-        return response.json()
-        
+        context = context_adjustment.adjust_project_context(
+            dpr_result=dpr_analysis_payload,
+            project=project_record,
+        )
+
+        # ── Phase 3: Load cached satellite result for cross-evidence ──────
+        import json as _json
+        from satellite import CACHE_DIR as _SAT_CACHE
+        _sat_cache_file = _SAT_CACHE / f"{project_id}.json"
+        sat_result_for_ce: dict | None = None
+        if _sat_cache_file.exists():
+            try:
+                with open(_sat_cache_file, "r", encoding="utf-8") as _f:
+                    sat_result_for_ce = _json.load(_f)
+            except Exception:
+                pass   # corrupt cache — non-fatal
+
+        # ── Phase 4: Fetch latest NCRI status ────────────────────────────
+        ncri_result: dict | None = None
+        try:
+            proj_ledger = _load_ledger().get(project_id)
+            if proj_ledger:
+                from ncri_engine import calculate_ncri_score
+                active_violations = proj_ledger.get("active_violations", [])
+                ncri_score = calculate_ncri_score(active_violations)
+                tampering_detected = any(v.get("type") == "IMAGE_TAMPERING" for v in active_violations)
+                safety_violations_count = sum(1 for v in active_violations if v.get("type") == "SAFETY_VIOLATION")
+                ppe_compliance_pct = max(0.0, 100.0 - 10.0 * safety_violations_count)
+                
+                ncri_result = {
+                    "ncri_score": ncri_score,
+                    "tampering_detected": tampering_detected,
+                    "ppe_compliance_pct": ppe_compliance_pct,
+                    "active_violations": active_violations,
+                }
+            else:
+                ncri_result = {
+                    "ncri_score": 100,
+                    "tampering_detected": False,
+                    "ppe_compliance_pct": 100.0,
+                    "active_violations": [],
+                }
+        except Exception:
+            ncri_result = {
+                "ncri_score": 100,
+                "tampering_detected": False,
+                "ppe_compliance_pct": 100.0,
+                "active_violations": [],
+            }
+
+        # ── Phase 3: Cross-Evidence evaluation ───────────────────────────
+        ce_result = cross_evidence.evaluate(
+            satellite_result=sat_result_for_ce,
+            dpr_result=dpr_analysis_payload,
+            ncri_result=ncri_result,            # populated in Phase 4 (unified risk)
+        )
+
+        # ── Build canonical Assurance Cycle via Orchestrator ──────────────
+        cycle = orchestrator.build_assurance_cycle(
+            project=project_record,
+            satellite_result=sat_result_for_ce,
+            dpr_result={
+                "snapshot": {
+                    "file_name":                file.filename,
+                    "sha256":                   sha256_hex,
+                    "uploaded_at":              uploaded_at,
+                    "source_files":             [file.filename],
+                    "extracted_text":           stored_text,
+                    "truncated":                text_truncated,
+                    "original_character_count": original_char_count,
+                },
+                "analysis": dpr_analysis_payload,
+            },
+            ncri_result=ncri_result,
+            context_result=context,
+            cross_evidence_result=ce_result,
+        )
+        # Stamp backward-compatible top-level aliases
+        cycle["project_id"]   = project_id
+        cycle["created_at"]   = uploaded_at
+        cycle["dpr_snapshot"] = cycle["dpr"]["snapshot"]
+        cycle["dpr_analysis"] = cycle["dpr"]["analysis"]
+        cycle["assurance_status"] = "COMPLETED"
+
+        cycle_id = digital_twin.save_assurance_cycle(project_id, cycle)
+
+        # ── Return analysis + cycle provenance + context + cross-evidence ─
+        return {
+            **analysis,
+            "cycle_id":       cycle_id,
+            "project_id":     project_id,
+            "sha256":          sha256_hex,
+            "text_truncated": text_truncated,
+            "context":        context,
+            "cross_evidence": ce_result.get("cross_evidence_findings", []),
+            "unified_risk":   cycle.get("unified_risk"),
+        }
+
+
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# ---------------------------------------------------------------------------
+# Part B — Digital Twin cycle endpoints
+# ---------------------------------------------------------------------------
+
+@app.get("/projects/{project_id}/cycles")
+def list_cycles(project_id: str):
+    """Return summary list of all assurance cycles for a project (oldest first)."""
+    projects = policy_loader.get_projects_registry()
+    if project_id not in projects:
+        raise HTTPException(status_code=404, detail=f"Unknown project_id: {project_id}")
+    cycles = digital_twin.load_project_cycles(project_id)
+    return [
+        {
+            "cycle_id":   c.get("cycle_id"),
+            "created_at": c.get("created_at"),
+            "verdict":    c.get("dpr_analysis", {}).get("verdict"),
+            "risk_score": c.get("dpr_analysis", {}).get("risk_score"),
+        }
+        for c in cycles
+    ]
+
+
+@app.get("/projects/{project_id}/cycles/latest")
+def get_latest_cycle(project_id: str):
+    """Return the full latest assurance cycle for a project."""
+    projects = policy_loader.get_projects_registry()
+    if project_id not in projects:
+        raise HTTPException(status_code=404, detail=f"Unknown project_id: {project_id}")
+    cycle = digital_twin.get_latest_cycle(project_id)
+    if cycle is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No assurance cycles found for project {project_id}.",
+        )
+    return cycle
+
+
 
 
 @app.post("/analyze-forensics")
@@ -578,12 +1032,18 @@ async def analyze_forensics(
 
 @app.get("/satellite-alerts")
 async def satellite_alerts():
-    return {"projects": list(PROJECTS.keys()), "alerts": get_satellite_alerts()}
+    """
+    Returns satellite alerts for ALL projects in the registry.
+    Adding a project to projects_registry.json + reloading policies
+    surfaces it here immediately — no code changes required.
+    """
+    projects = _get_projects()
+    return {"projects": list(projects.keys()), "alerts": get_satellite_alerts()}
 
 
 @app.post("/refresh-satellite/{project_id}")
 async def refresh_satellite(project_id: str, ml: bool = False):
-    if project_id not in PROJECTS:
+    if project_id not in _get_projects():
         raise HTTPException(status_code=404, detail=f"Unknown project {project_id}")
     result = analyze_project(project_id, run_ml=ml)
     if "error" in result:
@@ -598,7 +1058,7 @@ async def upload_dpr(
     source: Optional[str] = Form(None),
     source_url: Optional[str] = Form(None),
 ):
-    if project_id not in PROJECTS:
+    if project_id not in _get_projects():
         raise HTTPException(status_code=404, detail=f"Unknown project {project_id}")
     pdf_path = DPR_DIR / f"{project_id}_{file.filename}"
     with open(pdf_path, "wb") as buf:
@@ -622,7 +1082,7 @@ async def upload_dpr(
 
 @app.get("/dpr/{project_id}")
 async def get_dpr(project_id: str):
-    if project_id not in PROJECTS:
+    if project_id not in _get_projects():
         raise HTTPException(status_code=404, detail=f"Unknown project {project_id}")
     f = DPR_DIR / f"{project_id}.json"
     if not f.exists():
@@ -639,7 +1099,7 @@ async def get_ncri(project_id: str):
     Returns NCRI score, eligibility status, financial risk, audit ledger,
     and 6-month timeline for the given project.
     """
-    if project_id not in PROJECTS:
+    if project_id not in _get_projects():
         raise HTTPException(status_code=404, detail=f"Unknown project_id: {project_id}")
 
     ledger = _load_ledger()
@@ -707,7 +1167,7 @@ async def issue_advisory(project_id: str):
         return {"status": "simulated", "message": "Credentials missing, simulated success."}
 
     msg_body = (
-        f"🚨 *[InfraAI GOVERNANCE ALERT]*\n\n"
+        f"🚨 *[Atlas Assurance — Governance Alert]*\n\n"
         f"🏛 *Project:* {project.get('project_name')}\n"
         f"⚠️ *Violation:* {latest_violation['type'].replace('_', ' ')}\n"
         f"📄 *Details:* {latest_violation['description']}\n\n"
@@ -838,12 +1298,12 @@ async def api_award_contract(tender_id: str, contractor_id: str):
 
     if all([account_sid, auth_token, from_number, to_number]):
         msg = (
-            f"*[InfraAI TENDER AWARD]*\n\n"
+            f"*[Atlas Assurance — Tender Award]*\n\n"
             f"*Tender:* {tender['project_name']}\n"
             f"*Awarded To:* {result['awarded_contractor_name']}\n"
             f"*Contract Value:* Rs. {result['awarded_bid_cr']} Cr\n"
             f"*Contractor NCRI:* {result['winning_ncri']}/100\n\n"
-            f"Contract has been formally awarded via InfraAI Governance Platform."
+            f"Contract has been formally awarded via Atlas Assurance Governance Platform."
         )
         try:
             url = f"https://api.twilio.com/2010-04-01/Accounts/{account_sid}/Messages.json"
@@ -875,7 +1335,7 @@ async def api_verify_gstin(gstin: str = Form(...)):
     1. Format + cryptographic checksum validation (offline, instant)
     2. Embedded data extraction: state code, PAN, entity type
     3. Live government registry lookup (best-effort, 6s timeout)
-    4. InfraAI NCRI ledger cross-reference
+    4. Atlas NCRI ledger cross-reference
     5. Trust level assignment: HIGH / MEDIUM / LOW / REJECTED
 
     The `company_name` in the response comes from the government registry,
@@ -887,7 +1347,7 @@ async def api_verify_gstin(gstin: str = Form(...)):
 @app.get("/verify-gstin/format/{gstin}")
 async def api_validate_gstin_format(gstin: str):
     """
-    Instant client-side-style format + checksum validation only.
+    Instant client-side-style format + cryptographic checksum validation only.
     No network call — runs in < 1ms.
     Used for real-time validation as the user types.
     """
@@ -895,6 +1355,136 @@ async def api_validate_gstin_format(gstin: str):
     return validate_gstin_format(gstin)
 
 
+
+# ---------------------------------------------------------------------------
+# Assurance Report Endpoint (Phase 6)
+# ---------------------------------------------------------------------------
+
+from fastapi.responses import HTMLResponse
+
+@app.get("/projects/{project_id}/cycles/{cycle_id}/report")
+async def api_get_assurance_report(project_id: str, cycle_id: str, format: str = "json", print: bool = False):
+    """
+    Generate and return an assurance report for the given project and cycle.
+    Supports ?format=json (default) and ?format=html.
+    """
+    if format not in ("json", "html"):
+        raise HTTPException(status_code=400, detail=f"Unsupported report format: {format}. Must be 'json' or 'html'.")
+    
+    from report_generator import generate_assurance_report, render_html_report
+    try:
+        report_data = generate_assurance_report(project_id, cycle_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+    if format == "html":
+        html_content = render_html_report(report_data)
+        if print:
+            html_content = html_content.replace("</body>", "<script>window.onload = function() { window.print(); };</script></body>")
+        return HTMLResponse(content=html_content)
+    
+    return report_data
+
+
+# ---------------------------------------------------------------------------
+# Human Governance Workflow (Phase 5)
+# ---------------------------------------------------------------------------
+
+from pydantic import BaseModel
+class GovernanceActionRequest(BaseModel):
+    performed_by: str
+    reason: str
+    notes: Optional[str] = None
+
+def _get_cycle_or_raise(project_id: str, cycle_id: str) -> dict:
+    projects = policy_loader.get_projects_registry()
+    if project_id not in projects:
+        raise HTTPException(status_code=404, detail=f"Unknown project_id: {project_id}")
+    cycles = digital_twin.load_project_cycles(project_id)
+    for c in cycles:
+        if c.get("cycle_id") == cycle_id:
+            return c
+    raise HTTPException(status_code=404, detail=f"Cycle {cycle_id} not found for project {project_id}")
+
+def _save_cycle_data(project_id: str, cycle_id: str, cycle_data: dict) -> None:
+    dest_dir = digital_twin._project_dir(project_id)
+    dest_file = dest_dir / f"{cycle_id}.json"
+    with open(dest_file, "w", encoding="utf-8") as f:
+        json.dump(cycle_data, f, indent=2, ensure_ascii=False)
+
+@app.get("/projects/{project_id}/cycles/{cycle_id}/governance")
+async def api_get_governance(project_id: str, cycle_id: str):
+    cycle = _get_cycle_or_raise(project_id, cycle_id)
+    from governance import init_governance
+    cycle = init_governance(cycle)
+    return cycle["governance"]
+
+@app.post("/projects/{project_id}/cycles/{cycle_id}/approve")
+async def api_approve_cycle(project_id: str, cycle_id: str, req: GovernanceActionRequest):
+    cycle = _get_cycle_or_raise(project_id, cycle_id)
+    from governance import approve_cycle
+    updated_cycle = approve_cycle(
+        cycle_data=cycle,
+        performed_by=req.performed_by,
+        reason=req.reason,
+        notes=req.notes
+    )
+    _save_cycle_data(project_id, cycle_id, updated_cycle)
+    return updated_cycle["governance"]
+
+@app.post("/projects/{project_id}/cycles/{cycle_id}/reinvestigate")
+async def api_reinvestigate_cycle(project_id: str, cycle_id: str, req: GovernanceActionRequest):
+    cycle = _get_cycle_or_raise(project_id, cycle_id)
+    from governance import request_reinvestigation
+    updated_cycle = request_reinvestigation(
+        cycle_data=cycle,
+        performed_by=req.performed_by,
+        reason=req.reason,
+        notes=req.notes
+    )
+    _save_cycle_data(project_id, cycle_id, updated_cycle)
+    return updated_cycle["governance"]
+
+@app.post("/projects/{project_id}/cycles/{cycle_id}/override")
+async def api_override_cycle(project_id: str, cycle_id: str, req: GovernanceActionRequest):
+    cycle = _get_cycle_or_raise(project_id, cycle_id)
+    from governance import override_recommendation
+    updated_cycle = override_recommendation(
+        cycle_data=cycle,
+        performed_by=req.performed_by,
+        reason=req.reason,
+        notes=req.notes
+    )
+    _save_cycle_data(project_id, cycle_id, updated_cycle)
+    return updated_cycle["governance"]
+
+
+@app.delete("/projects/{project_id}/assurance-history")
+async def api_reset_assurance_history(project_id: str):
+    """
+    Demo reset: delete all cycle JSON files for a project.
+    Preserves: projects_registry.json, satellite data, project metadata.
+    Does NOT modify: violations_schema, investigation_engine, scoring logic.
+    """
+    import shutil
+    from pathlib import Path
+    twins_dir = Path(__file__).parent / "storage" / "digital_twins" / project_id
+    if not twins_dir.exists():
+        return {"deleted": 0, "project_id": project_id}
+    cycle_files = list(twins_dir.glob("cycle-*.json"))
+    deleted = 0
+    for f in cycle_files:
+        try:
+            f.unlink()
+            deleted += 1
+        except OSError:
+            pass
+    return {"deleted": deleted, "project_id": project_id}
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8000)
+

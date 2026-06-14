@@ -1,7 +1,7 @@
 """
 agent.py
 ========
-InfraAI Governance — Notice Generation Engine
+Atlas Assurance — Notice Generation Engine
 
 Two-tier notice generation strategy:
   Tier 1 (preferred) : Local Mistral-7B GGUF via llama-cpp, with category-specific
@@ -19,6 +19,7 @@ Violation categories:
 import os
 from datetime import date
 from pathlib import Path
+from typing import Optional
 
 MODEL_PATH = str(Path(__file__).parent / "models" / "mistral-7b-instruct-v0.2.Q4_K_M.gguf")
 
@@ -260,8 +261,8 @@ class InfraAgent:
         self,
         category: str = "safety",
         violation_type: str = "",
-        contractor: str | None = None,
-        site_details: str | None = None,
+        contractor: Optional[str] = None,
+        site_details: Optional[str] = None,
         context: str = "",
     ) -> dict:
         """

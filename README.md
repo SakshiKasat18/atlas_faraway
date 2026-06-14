@@ -1,178 +1,246 @@
-# Integrated Construction Project Monitoring System
+# ATLAS ASSURANCE
 
-This platform is a unified digital ecosystem designed for transparent, accountable, and safe construction project delivery. It combines Daily Progress Report (DPR) verification, Contractor Performance Tracking, and Real-Time Safety Monitoring into a single accountability loop.
+## Autonomous Assurance for Physical Infrastructure
 
-## Project Vision
-To build safer, better, and more accountable infrastructure by eliminating manual errors, data manipulation, and safety negligence through AI-driven oversight.
+Atlas Assurance continuously verifies whether public infrastructure projects match what was promised, what is observed, and what should be procured next.
 
-## The ₹1.2 Lakh Crore Problem
-India spends ₹10 lakh crore on infrastructure every year. CAG estimates 10 to 15 percent is lost to ghost projects, inflated billing, and unsafe sites. That's ₹1.2 lakh crore — enough to build 30 AIIMS hospitals every single year. 
+By combining document intelligence, satellite evidence, field monitoring, image forensics, contractor reliability, and human governance, Atlas creates a closed-loop assurance system for infrastructure delivery.
 
-We built a system that catches it using live satellite imagery, real DPRs, and AI — and proves the consequence with automated mobile alerts.
+> **Atlas detects. Atlas explains. Humans decide. Procurement learns.**
 
 ---
-## AI Model Architecture & Roles
+
+## Why Atlas Assurance?
+
+Public infrastructure oversight is fragmented.
+
+Detailed Project Reports (DPRs), satellite observations, contractor histories, field inspections, and procurement systems operate in silos. Signals that should reinforce one another rarely converge.
+
+As a result:
+
+* Reported progress may diverge from reality.
+* Fraud indicators surface too late.
+* Unsafe practices remain undetected.
+* Human reviewers lack context across evidence sources.
+* Contractors associated with repeated failures continue to participate without consequence.
+
+The challenge is not the absence of data.
+
+The challenge is the absence of assurance.
+
+---
+
+## Our Approach
+
+Atlas Assurance establishes a continuous governance loop across the infrastructure lifecycle.
+
+### Detect
+
+Identify discrepancies across documents, imagery, inspections, and contractor records.
+
+### Explain
+
+Correlate signals and provide human-understandable rationales.
+
+### Govern
+
+Enable accountable human decision-making through structured review workflows.
+
+### Prevent
+
+Feed assurance outcomes back into procurement to reduce repeat failures.
+
+```
+Detection
+    ↓
+Accountability
+    ↓
+Prevention
+```
+
+---
+
+## Core Capabilities
+
+| Capability                  | Description                                                                                                               |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| DPR Baseline Intelligence   | Extracts project assumptions and detects 58 CAG-inspired violation categories using XGBoost and retrieval-based analysis. |
+| Satellite Intelligence      | Compares reported execution against observed activity using Sentinel imagery and change detection.                        |
+| Site Monitoring             | Verifies PPE compliance and field safety using computer vision.                                                           |
+| Image Forensics             | Detects manipulated evidence submissions through Error Level Analysis.                                                    |
+| Contractor Risk             | Maintains a National Contractor Reliability Index (NCRI) across projects.                                                 |
+| Cross-Evidence Intelligence | Correlates findings across modules to identify corroborated concerns.                                                     |
+| Atlas Synthesis             | Produces a unified, explainable assurance score with supporting rationale.                                                |
+| Human Governance            | Supports approvals, overrides, and reinvestigation requests with a complete audit trail.                                  |
+| Procurement Intelligence    | Uses assurance outcomes to influence contractor eligibility and future decisions.                                         |
+
+---
+
+## Governance Loop
+
+Atlas Assurance transforms fragmented evidence into operational decisions.
+
+1. DPRs establish the baseline.
+2. Satellite observations verify reality.
+3. Field and forensic evidence strengthen confidence.
+4. Cross-evidence analysis identifies corroborated concerns.
+5. Atlas synthesizes a unified assurance view.
+6. Human reviewers make accountable decisions.
+7. Procurement learns from outcomes.
+
+---
+
+## System Architecture
 
 ```mermaid
-graph TD
-    subgraph Inputs ["Data Ingestion"]
-        DPR["DPR PDFs"]
-        Sat["Sentinel-2 STAC"]
-        Site["Site CCTV / Photos"]
-        GSTIN["GSTIN API"]
-    end
+flowchart TD
 
-    subgraph Verification ["Verification Core (AI)"]
-        OCR["Tesseract OCR<br/>(Progress Extraction)"]
-        SatAI["ChangeFormer ⊗ ResNet<br/>(Pixel Change Analysis)"]
-        YOLO["YOLOv8<br/>(PPE Safety Detection)"]
-        ELA["Forensics ELA<br/>(Image Tampering)"]
-    end
+DPR[DPR Intelligence]
+SAT[Satellite Intelligence]
+SITE[Site Monitoring]
+FORENSICS[Image Forensics]
+NCRI[Contractor Risk]
 
-    subgraph Governance ["Governance Core"]
-        NCRI["NCRI Engine<br/>(Contractor Trust Score)"]
-        LLM["Mistral-7B<br/>(Notice Generation)"]
-        Twilio["Twilio<br/>(WhatsApp Alerts)"]
-    end
+DPR --> CROSS
+SAT --> CROSS
+SITE --> CROSS
+FORENSICS --> CROSS
+NCRI --> CROSS
 
-    subgraph Procurement ["Procurement Core"]
-        Registry["Tender Registry"]
-        BidEngine["Bidding Engine"]
-        Gate{"NCRI Risk Gate"}
-    end
+CROSS[Cross-Evidence Engine]
 
-    DPR --> OCR
-    Sat --> SatAI
-    Site --> YOLO
-    Site --> ELA
-
-    OCR --> NCRI
-    SatAI --> NCRI
-    YOLO --> NCRI
-    ELA --> NCRI
-
-    NCRI --> LLM
-    LLM --> Twilio
-
-    GSTIN --> Registry
-    Registry --> BidEngine
-    BidEngine --> Gate
-    NCRI -.->|Risk Status| Gate
-    Gate -->|Approved| Award["Contract Award"]
-    Gate -->|Rejected| Block["Disqualified"]
+CROSS --> SYNTHESIS[Atlas Synthesis]
+SYNTHESIS --> GOVERNANCE[Human Governance]
+GOVERNANCE --> PROCUREMENT[Procurement Intelligence]
+PROCUREMENT --> NCRI
 ```
 
-The system uses a multi-model approach where each AI component has a specific job.
-
-### 1. The Eyes: YOLOv8 (Safety & PPE)
-- **Role:** Real-time object detection for safety compliance.
-- **Specific Weights:** `Hexmon-yolov8m-ppe.pt` (Upgraded 14-class model).
-- **How it works:** This core computer vision model identifies safety gear and hazards. It has been uniquely customized for Indian construction sites with two pure-math algorithmic upgrades:
-  - **Indian Context Filter:** Uses OpenCV HSV color masking and aspect-ratio math to intercept the AI and prevent loose clothing (like a 'Gamcha' or head towel) from being misclassified as a Hardhat.
-  - **SAHI (Zoom-In Engine):** Slices wide-angle photos into 4 grid quadrants to artificially zoom in and detect objects.
-
-### 2. The Brain: Mistral 7B (Reasoning)
-- **Model:** `mistral-7b-instruct-v0.2.Q4_K_M.gguf`
-- **Role:** Decision making and compliance reporting.
-- **How it works:** It takes the output from the Vision and OCR models. It analyzes the severity of a violation and automatically writes professional compliance notices.
-
-### 3. The Reader: Tesseract OCR (Document Analysis)
-- **Engine:** Tesseract
-- **Role:** Data extraction from physical and digital reports.
-- **How it works:** It reads Daily Progress Reports (DPR) and Schedule of Rates (SOR). It extracts completion percentages to verify if reported progress matches reality.
-
-### 4. The Truth Verifier: ELA (Forensics)
-- **Method:** Error Level Analysis
-- **Role:** Image integrity verification.
-- **How it works:** It scans uploaded site photos for digital manipulation or photoshopping to prevent fraudulent reporting.
-
-### 5. The Auditor: Deep Learning Satellite Ensemble (Sentinel-2)
-- **Role:** Autonomous large-scale project verification and anti-corruption auditing.
-- **Data Source:** Sentinel-2 L2A 10m imagery via AWS STAC API.
-- **How it works:** Employs an advanced 2-model Deep Learning Ensemble: **ChangeFormerV6** (for optical pixel-level change detection) ⊗ **ResNet18** (for structural edge verification). It incorporates temporal stacking (5-month lookback) and seasonal normalization to eliminate AI hallucinations.
-- **Registered Projects:** Navi Mumbai Airport (PRJ-NMA), Dholera Smart City (PRJ-DHL), Delhi-Mumbai Expressway (PRJ-DME).
-
-### 6. Procurement Intelligence: NCRI Bidding Engine
-- **Role:** Automated risk-gated public procurement.
-- **How it works:** Integrates live GSTIN verification to authenticate contractor identities and evaluates bids against their live National Contractor Reliability Index (NCRI). It auto-disqualifies high-risk contractors with a history of safety violations or ghost billing, creating a closed-loop governance system.
-
-### 7. The Enforcer: Live WhatsApp Alerts (Twilio)
-- **Role:** Instant consequence delivery.
-- **How it works:** When a high-severity violation (e.g., GHOST_ALERT) is detected, officials can issue a "Freeze Disbursement" advisory that instantly sends a formatted WhatsApp alert to registered stakeholders.
-
 ---
-## Tech Stack
 
-- **Backend:** FastAPI (Python 3.10+)
-- **Frontend:** Next.js 14, TailwindCSS, Framer Motion
-- **Vision:** YOLOv8 (Ultralytics), OpenCV
-- **LLM:** Mistral 7B (GGUF via llama-cpp-python)
-- **GIS:** Rasterio, PySTAC-Client (for Sentinel-2 integration)
+## Demo Projects
+
+| Project ID | Project                           | Authority |
+| ---------- | --------------------------------- | --------- |
+| PRJ-NMA    | Navi Mumbai International Airport | CIDCO     |
+| PRJ-DHL    | Dholera Smart City Phase 1        | DMIC-DC   |
+| PRJ-DME    | Delhi–Mumbai Expressway Segment 4 | NHAI      |
 
 ---
 
-## Testing & Setup
+## Technology Stack
 
-### Models to Download
-Some models are too large for GitHub and must be downloaded manually:
-1. **Mistral 7B (Notice Generation Brain):** *(Optional if using Template Engine)*
-   - **File:** `mistral-7b-instruct-v0.2.Q4_K_M.gguf` (4.3GB)
-   - **Download Link:** [Hugging Face - TheBloke/Mistral-7B-Instruct-v0.2-GGUF](https://huggingface.co/TheBloke/Mistral-7B-Instruct-v0.2-GGUF/blob/main/mistral-7b-instruct-v0.2.Q4_K_M.gguf)
-   - **Placement:** Save this file in the `backend/models/` folder.
+### Frontend
 
-*Note: The **YOLO Weights** (`construction_safety.pt`, `yolov8m.pt`) and local **Environment Files** (.env) have been included in the repository for team collaboration. The **ChangeFormer/ResNet** deep learning models automatically fetch pre-trained structural weights on first run.*
+* Next.js
+* TypeScript
+* CSS Design System
 
-### Team Setup (Internal)
-1. **Clone the Repo:** `git clone https://github.com/Sumit-ai-dev/infra-ai-governance-mvp.git`
-2. **Setup External Modules:** Run `./setup_external.sh` to clone required external libraries.
-3. **Backend Setup (Recommended Mode):**
-   To run the backend without loading the heavy 4.1GB Mistral LLM into RAM (which keeps the dashboard lightning-fast on 8GB laptops), use the template fallback engine:
-   ```bash
-   cd backend
-   pip install -r requirements.txt
-   export SKIP_LLM=1 
-   uvicorn main:app --host 127.0.0.1 --port 8000
-   ```
-4. **Frontend Setup:**
-   ```bash
-   cd infra-ai-app
-   npm install
-   npm run dev
-   ```
+### Backend
 
-### Generating Demo Data
-A script is provided to generate highly realistic, exact-match PDF Progress Reports (DPRs) for live upload demonstrations:
+* FastAPI
+* Python
+* JSON Digital Twin Persistence
+
+### AI and Analytics
+
+* XGBoost
+* ChromaDB
+* Retrieval-Augmented Generation (RAG)
+* YOLOv8
+* Error Level Analysis
+* Satellite Change Detection
+* Mistral (optional)
+
+### Integrations
+
+* Sentinel-2 imagery
+* Twilio (optional)
+* GSTIN verification services
+
+---
+
+## Typical Workflow
+
+1. Select a project.
+2. Upload a DPR.
+3. Generate an Assurance Cycle.
+4. Review evidence layers.
+5. Investigate corroborated concerns.
+6. Review Atlas Synthesis.
+7. Execute governance actions.
+8. Generate an Assurance Report.
+9. Reflect outcomes into procurement decisions.
+
+---
+
+## Repository Structure
+
+Documented to support reproducibility, extension, and evaluation.
+
+* Backend services and orchestration
+* Frontend dashboard
+* Policy configurations
+* Digital Twin persistence
+* Procurement workflows
+* Testing utilities
+
+---
+
+## Getting Started
+
+### Backend
+
 ```bash
-python backend/generate_demo_pdfs.py
+cd backend
+pip install -r requirements.txt
+
+python3 -m uvicorn main:app --host 127.0.0.1 --port 8000
 ```
-This generates `NHAI_March2026_DME_Progress.pdf` and `CIDCO_April2026_NMA_Progress.pdf` in a `~/Desktop/demo/` directory.
 
-### Laptop Compatibility
-- **RAM:** 16GB minimum.
-- **Processor:** M-series Mac or a laptop with a dedicated GPU is highly recommended.
-- **Storage:** Ensure at least 10GB of free space.
+### Frontend
+
+```bash
+cd infra-ai-app
+npm install
+npm run dev
+```
+
+Open:
+
+```
+http://localhost:3000
+```
 
 ---
 
-## Dashboard Breakdown
+## Key API Categories
 
-- **ProjectsRail:** A high-level overview of all active infrastructure projects under monitoring.
-- **SatelliteView:** Real-time NDVI transition analysis showing baseline vs. current progress from space.
-- **SiteGuard:** Real-time Vision feedback showing PPE compliance on the ground.
-- **DPRValidator:** Automated OCR checking of daily reports against verified site data.
+* Assurance generation
+* Evidence retrieval
+* Governance actions
+* Procurement operations
+* Reporting
+* Project history reset
 
 ---
 
-## Current Status
-**Phase 4 is 100% Complete.** 
+## Future Directions
 
-The MVP now features a fully closed-loop governance architecture:
-1. **Verification Core:** Deep Learning Satellite detection (ChangeFormer/ResNet), YOLO PPE Safety, and Forensic ELA.
-2. **Governance Core:** The **National Contractor Reliability Index (NCRI)** dynamically aggregates signals into live trust scores and issues automated WhatsApp show-cause notices.
-3. **Procurement Core:** A live **Tender Registry & Bidding Engine** that utilizes live GSTIN authentication and mathematically gates public procurement based on NCRI trust scores.
+* Live GIS integrations
+* Government system interoperability
+* Automated contractor watchlists
+* Federated multi-agency deployments
 
-This platform bridges the gap between what was planned, what is reported, and what is actually happening on the ground.
+---
 
-**Full Project History**: See [CHANGELOG.md](CHANGELOG.md) for detailed updates and milestones.
+## Contributors
 
-"Let's build safer, better, and accountable infrastructure together."
+Built by Team Atlas Intelligence for the FarAway Hackathon.
+
+---
+
+## Disclaimer
+
+Atlas Assurance provides analytical recommendations derived from available evidence and configurable policy assumptions.
+
+Final decisions remain under authorized human governance.

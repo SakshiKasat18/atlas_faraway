@@ -1,7 +1,7 @@
 """
 gstin_verifier.py
 =================
-GSTIN (GST Identification Number) verification for InfraAI Contractor Bidding.
+GSTIN (GST Identification Number) verification for Atlas Assurance Procurement.
 
 A GSTIN is a 15-character code structured as:
   [SS][PPPPPPPPP][E][Z][C]
@@ -15,7 +15,7 @@ This module:
 1. Validates GSTIN format and checksum (offline — no API needed)
 2. Extracts structured info from the GSTIN itself (state, PAN, entity type)
 3. Attempts a real lookup via the public GST portal API (optional, best-effort)
-4. Cross-references with InfraAI's own NCRI ledger
+4. Cross-references with Atlas Assurance's own NCRI ledger
 """
 
 from __future__ import annotations
@@ -177,7 +177,7 @@ def _live_gst_lookup(gstin: str) -> dict[str, Any] | None:
         req = urllib.request.Request(
             url,
             headers={
-                "User-Agent": "InfraAI-Procurement/1.0",
+                "User-Agent": "AtlasAssurance-Procurement/1.0",
                 "Accept": "application/json",
             },
         )
@@ -211,7 +211,7 @@ _LEDGER_PATH = _CACHE_DIR / "audit_ledgers.json"
 
 def _ncri_cross_reference(company_name: str, pan: str) -> dict[str, Any]:
     """
-    Cross-reference the verified company name and PAN against the InfraAI
+    Cross-reference the verified company name and PAN against the Atlas Assurance
     NCRI ledger to find any existing violation history.
     """
     if not _LEDGER_PATH.exists():
@@ -259,7 +259,7 @@ def verify_contractor(gstin: str) -> dict[str, Any]:
       - state: str
       - entity_type: str (Company / Firm / Individual / etc.)
       - pan: str (extracted from GSTIN)
-      - ncri: dict (InfraAI ledger cross-reference)
+      - ncri: dict (Atlas Assurance NCRI ledger cross-reference)
       - risk_flags: list[str]
       - trust_level: "HIGH" | "MEDIUM" | "LOW" | "REJECTED"
       - trust_reason: str
@@ -331,7 +331,7 @@ def verify_contractor(gstin: str) -> dict[str, Any]:
         result["trust_level"] = "REJECTED"
         result["trust_reason"] = (
             "Contractor is blacklisted or GST registration has been cancelled. "
-            "Bid submission blocked under InfraAI governance rules."
+            "Bid submission blocked under Atlas Assurance governance rules."
         )
     elif result["live_verified"] and not flags:
         result["trust_level"] = "HIGH"

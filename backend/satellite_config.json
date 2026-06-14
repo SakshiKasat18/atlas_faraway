@@ -1,5 +1,5 @@
 {
-  "_comment": "InfraAI Satellite Analysis Configuration — edit here, never in code",
+  "_comment": "Atlas Assurance Satellite Analysis Configuration — edit here, never in code",
 
   "stac": {
     "url": "https://earth-search.aws.element84.com/v1",

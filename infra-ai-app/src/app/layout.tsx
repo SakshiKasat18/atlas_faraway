@@ -8,9 +8,21 @@ const outfit = Outfit({
 });
 
 export const metadata: Metadata = {
-  title: "InfraAI — Infrastructure Governance",
-  description: "Real-time satellite, DPR, PPE and forensic oversight for public infrastructure projects.",
+  title: "ATLAS ASSURANCE • Autonomous Assurance",
+  description: "Atlas Assurance continuously verifies infrastructure projects through satellite evidence, document intelligence, field monitoring, and contractor reliability — closing the loop between detection, accountability, and prevention.",
+  keywords: ["infrastructure assurance", "governance", "DPR analysis", "satellite monitoring", "procurement intelligence"],
+  openGraph: {
+    title: "ATLAS ASSURANCE",
+    description: "Autonomous Assurance for Physical Infrastructure. Atlas detects. Atlas explains. Humans decide. Procurement learns.",
+    type: "website",
+  },
+  twitter: {
+    card: "summary",
+    title: "ATLAS ASSURANCE",
+    description: "Autonomous Assurance for Physical Infrastructure.",
+  },
 };
+
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

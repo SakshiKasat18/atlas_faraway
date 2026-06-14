@@ -1,5 +1,7 @@
 import os
+import sys
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
+_BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 import joblib
@@ -14,7 +16,7 @@ import warnings
 # Suppress warnings for clean output
 # warnings.filterwarnings("ignore")
 
-app = FastAPI(title="InfraAI Backend API", description="Unifies RAG and XGBoost for infrastructure governance.")
+app = FastAPI(title="Atlas Assurance Backend API", description="Unifies RAG and XGBoost for infrastructure governance.")
 
 # --- 1. Global AI Model Loading ---
 # We load them lazily inside the endpoint to prevent macOS OpenMP Segfaults between PyTorch and XGBoost
@@ -32,8 +34,12 @@ class AnalyzeRequest(BaseModel):
 def analyze_project(req: AnalyzeRequest):
     print(f"\n--- New Request Received for {req.department} ---")
     
-    print("[*] Booting up InfraAI Backend Engines dynamically...")
-    embeddings = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
+    print("[*] Booting up Atlas Assurance Backend Engines dynamically...")
+    embeddings = HuggingFaceEmbeddings(
+        model_name="all-MiniLM-L6-v2",
+        model_kwargs={"device": "cpu"},
+        encode_kwargs={"normalize_embeddings": True},
+    )
     vector_db = Chroma(
         collection_name="infra_dpr_collection",
         embedding_function=embeddings,

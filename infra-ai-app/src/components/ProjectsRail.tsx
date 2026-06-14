@@ -1,12 +1,13 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Building2, RefreshCw, Satellite } from "lucide-react";
+import { Building2, RefreshCw, Gavel, ShieldCheck } from "lucide-react";
 import { fetchAlerts, SatelliteAlert } from "@/lib/api";
 
 type Props = {
   selected: string | null;
   onSelect: (id: string) => void;
+  onOpenTenders?: () => void;
 };
 
 const STATUS_CHIP: Record<string, string> = {
@@ -27,7 +28,7 @@ const STATUS_LABEL: Record<string, string> = {
   AWAITING_SCAN: "Needs scan",
 };
 
-export function ProjectsRail({ selected, onSelect }: Props) {
+export function ProjectsRail({ selected, onSelect, onOpenTenders }: Props) {
   const [alerts, setAlerts] = useState<SatelliteAlert[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -54,16 +55,18 @@ export function ProjectsRail({ selected, onSelect }: Props) {
 
   return (
     <aside className="w-72 shrink-0 border-r border-[color:var(--border)] flex flex-col bg-[color:var(--surface)]">
-      <div className="px-5 py-5 border-b border-[color:var(--border)] flex items-center gap-2">
-        <div className="w-8 h-8 rounded-lg bg-[color:var(--primary)] flex items-center justify-center">
-          <Satellite className="w-4 h-4 text-white" />
+      {/* ── ATLAS Brand Header ── */}
+      <div className="px-5 py-5 border-b border-[color:var(--border)] flex items-center gap-3">
+        <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[color:var(--primary)] to-[color:var(--primary-hover)] flex items-center justify-center shadow-lg shadow-[color:var(--primary)]/20">
+          <ShieldCheck className="w-4.5 h-4.5 text-black" style={{ width: "18px", height: "18px" }} />
         </div>
         <div>
-          <p className="font-semibold text-sm leading-none">InfraAI</p>
-          <p className="text-[10px] text-[color:var(--muted)] mt-1">Governance & Oversight</p>
+          <p className="font-black text-sm leading-none tracking-widest text-[color:var(--foreground)]">ATLAS ASSURANCE</p>
+          <p className="text-[10px] text-[color:var(--primary)] mt-0.5 font-medium tracking-wide">Autonomous Assurance for Physical Infrastructure</p>
         </div>
       </div>
 
+      {/* ── Project list header ── */}
       <div className="px-5 py-4 flex items-center justify-between">
         <p className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">
           Registered Projects
@@ -77,6 +80,7 @@ export function ProjectsRail({ selected, onSelect }: Props) {
         </button>
       </div>
 
+      {/* ── Project cards ── */}
       <div className="flex-1 overflow-y-auto scroll-thin px-3 pb-4 space-y-2">
         {loading && alerts.length === 0 && (
           <>
@@ -101,14 +105,20 @@ export function ProjectsRail({ selected, onSelect }: Props) {
               onClick={() => onSelect(a.id)}
               className={`w-full text-left px-3 py-3 rounded-lg border transition-all ${
                 isActive
-                  ? "bg-[color:var(--surface-2)] border-[color:var(--primary)]"
+                  ? "bg-[color:var(--primary)]/5 border-[color:var(--primary)]/30"
                   : "border-transparent hover:bg-[color:var(--surface-2)] hover:border-[color:var(--border)]"
               }`}
             >
               <div className="flex items-start gap-2 mb-1.5">
-                <Building2 className="w-4 h-4 text-[color:var(--muted)] mt-0.5 shrink-0" />
+                <div className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 mt-0.5 ${
+                  isActive
+                    ? "bg-[color:var(--primary)]/10 border border-[color:var(--primary)]/20"
+                    : "bg-[color:var(--surface-2)] border border-[color:var(--border)]"
+                }`}>
+                  <Building2 className={`w-3.5 h-3.5 ${isActive ? "text-[color:var(--primary)]" : "text-[color:var(--muted)]"}`} />
+                </div>
                 <div className="flex-1 min-w-0">
-                  <p className="text-xs font-semibold truncate">{a.project}</p>
+                  <p className={`text-xs font-semibold truncate ${isActive ? "text-[color:var(--foreground)]" : "text-[color:var(--foreground)]"}`}>{a.project}</p>
                   <p className="text-[10px] text-[color:var(--muted)] truncate">{a.contractor}</p>
                 </div>
               </div>
@@ -125,6 +135,23 @@ export function ProjectsRail({ selected, onSelect }: Props) {
         })}
       </div>
 
+      {/* ── Procurement Intelligence ── */}
+      <div className="px-3 pb-3 border-t border-[color:var(--border)] pt-3">
+        <button
+          onClick={onOpenTenders}
+          className="w-full text-left px-3 py-3 rounded-lg border border-[color:var(--border)] hover:border-[color:var(--border-strong)] hover:bg-[color:var(--surface-2)] transition-all group"
+        >
+          <div className="flex items-center gap-2">
+            <Gavel className="w-3.5 h-3.5 text-[color:var(--muted)] group-hover:text-[color:var(--foreground)] transition-colors" />
+            <div className="flex-1 min-w-0">
+              <p className="text-[11px] font-semibold text-[color:var(--muted)] group-hover:text-[color:var(--foreground)] transition-colors">Procurement Intelligence</p>
+              <p className="text-[9px] text-[color:var(--muted-2)] uppercase tracking-wider mt-0.5">Tender Registry</p>
+            </div>
+          </div>
+        </button>
+      </div>
+
+      {/* ── Last refresh footer ── */}
       <div className="px-5 py-3 border-t border-[color:var(--border)] text-[10px] text-[color:var(--muted-2)]">
         {lastRefresh ? `Refreshed ${lastRefresh.toLocaleTimeString()}` : "—"}
       </div>

@@ -305,11 +305,118 @@ export interface GstinVerification {
   source?: string;
 }
 
-export async function analyzeDpr(file: File): Promise<any> {
+// ── DPR Scan Types ──────────────────────────────────────────────────────────
+
+export type InvestigationSeverity = "LOW" | "MEDIUM" | "HIGH";
+export type InvestigationConfidence = "LOW" | "MEDIUM" | "HIGH";
+
+export type Investigation = {
+  /** Short title describing the governance failure cluster */
+  title: string;
+  /** Overall severity of the investigation cluster */
+  severity: InvestigationSeverity;
+  /** Confidence that the cluster is real (driven by number of triggered findings) */
+  confidence: InvestigationConfidence;
+  /** One-paragraph narrative summary */
+  summary: string;
+  /** Human-readable labels of individual triggered findings */
+  supporting_findings: string[];
+  /** Raw evidence excerpts from ChromaDB search that fed the findings */
+  evidence: string[];
+  /** Deterministic governance action recommendations */
+  recommendations: string[];
+};
+
+// ── Context Adjustment Type ─────────────────────────────────────────────────
+
+export type ContextAdjustment = {
+  original_budget_cr:       number;
+  adjusted_budget_cr:       number;
+  budget_adjustment_pct:    number;
+  original_duration_months: number;
+  adjusted_duration_months: number;
+  assumptions_used:         string[];
+};
+
+// ── Cross-Evidence Type (Phase 3) ─────────────────────────────────────────────
+
+export type CrossEvidenceFinding = {
+  rule_id:            string;
+  title:              string;
+  summary:            string;
+  severity:           "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+  confidence:         "LOW" | "MEDIUM" | "HIGH";
+  supporting_modules: string[];
+  recommendations:    string[];
+  triggered_by?:      { module: string; signal: string }[];
+};
+
+// ── Unified Risk Type (Phase 4) ─────────────────────────────────────────────
+
+export type UnifiedRisk = {
+  score: number;
+  tier: string;
+  confidence?: number;
+  breakdown: {
+    satellite: number;
+    dpr: number;
+    ncri: number;
+    cross_evidence: number;
+    context: number;
+  };
+  rationale: string[];
+};
+
+
+export type DprScanResult = {
+  department: string;
+  risk_level: "HIGH_RISK" | "LOW_RISK";
+  approval_probability: number;
+  rejection_probability: number;
+  /** Backward-compatible flat evidence list (unchanged) */
+  critical_evidence_found: string[];
+  /** Alias of critical_evidence_found for frontend clarity */
+  findings: string[];
+  /** New: correlated investigation summaries */
+  investigations: Investigation[];
+  extracted_ml_features: {
+    budget_cr: number;
+    time_gap_months: number;
+    [key: string]: number | string;
+  };
+  /** Phase 2: context adjustment (null for old cycles) */
+  context?: ContextAdjustment | null;
+  /** Phase 3: cross-evidence findings (empty for old cycles or when none fire) */
+  cross_evidence?: CrossEvidenceFinding[] | null;
+  /** Phase 4: unified risk */
+  unified_risk?: UnifiedRisk | null;
+  /** Phase 5: human governance */
+  governance?: {
+    status: string;
+    actions: {
+      action_type: string;
+      performed_by: string;
+      performed_at: string;
+      reason: string;
+      notes: string;
+    }[];
+  } | null;
+};
+
+export async function analyzeDpr(
+  file: File,
+  projectId: string,
+  signal?: AbortSignal,
+): Promise<DprScanResult> {
   const form = new FormData();
   form.append("file", file);
-  const r = await fetch(`${API_BASE}/scan-dpr`, { method: "POST", body: form });
-  if (!r.ok) throw new Error(`analyzeDpr: ${r.status}`);
+  form.append("project_id", projectId);
+  const r = await fetch(`${API_BASE}/scan-dpr`, { method: "POST", body: form, signal });
+  if (!r.ok) {
+    const err = await r.json().catch(() => ({ detail: r.statusText }));
+    const detail = typeof err.detail === "object" ? err.detail.error : (err.detail ?? r.statusText);
+    throw new Error(detail);
+  }
   return r.json();
 }
 
@@ -318,6 +425,76 @@ export async function verifyGstin(gstin: string): Promise<GstinVerification> {
   form.append("gstin", gstin.trim().toUpperCase());
   const r = await fetch(`${API_BASE}/verify-gstin`, { method: "POST", body: form });
   if (!r.ok) throw new Error(`verifyGstin: ${r.status}`);
+  return r.json();
+}
+
+// ── Digital Twin Cycle Types + Helpers ─────────────────────────────────────
+
+export type AssuranceCycleSummary = {
+  cycle_id:   string;
+  created_at: string;
+  verdict:    string | null;
+  risk_score: number | null;
+};
+
+export type AssuranceCycle = {
+  cycle_id:   string;
+  project_id: string;
+  created_at: string;
+  // Backward-compatible top-level aliases (Phase 1 files use these)
+  dpr_snapshot: {
+    file_name:                string;
+    sha256:                   string;
+    uploaded_at:              string;
+    source_files:             string[];
+    truncated:                boolean;
+    original_character_count: number;
+  };
+  dpr_analysis: {
+    risk_score:       number;
+    verdict:          string;
+    budget_cr:        number;
+    time_gap_months:  number;
+    investigations:   Investigation[];
+    findings:         string[];
+  };
+  // Phase 2 additions (absent in old cycles → optional)
+  context?:          ContextAdjustment | null;
+  assurance_status?: string;
+  // Phase 3 addition (absent in old cycles → optional)
+  cross_evidence?:   CrossEvidenceFinding[] | null;
+  // Phase 4 addition
+  unified_risk?:     UnifiedRisk | null;
+  // Phase 5 addition
+  governance?: {
+    status: string;
+    actions: {
+      action_type: string;
+      performed_by: string;
+      performed_at: string;
+      reason: string;
+      notes: string;
+    }[];
+  } | null;
+};
+
+export async function fetchCycles(projectId: string): Promise<AssuranceCycleSummary[]> {
+  const r = await fetch(`${API_BASE}/projects/${projectId}/cycles`);
+  if (!r.ok) throw new Error(`fetchCycles: ${r.status}`);
+  return r.json();
+}
+
+
+export async function fetchLatestCycle(projectId: string): Promise<AssuranceCycle> {
+  const r = await fetch(`${API_BASE}/projects/${projectId}/cycles/latest`);
+  if (!r.ok) throw new Error(`fetchLatestCycle: ${r.status}`);
+  return r.json();
+}
+
+/** Phase 6.4: Delete all assurance cycles for a project (demo reset). */
+export async function deleteAssuranceHistory(projectId: string): Promise<{ deleted: number; project_id: string }> {
+  const r = await fetch(`${API_BASE}/projects/${projectId}/assurance-history`, { method: "DELETE" });
+  if (!r.ok) throw new Error(`deleteAssuranceHistory: ${r.status}`);
   return r.json();
 }
 

@@ -1,7 +1,7 @@
 """
 bidding_engine.py
 =================
-NCRI-Gated Contractor Bidding Engine for InfraAI.
+NCRI-Gated Contractor Bidding Engine for Atlas Assurance.
 
 Handles:
   - Tender registry (create, list, get)
@@ -332,7 +332,7 @@ def get_recommendation(tender_id: str) -> dict[str, Any]:
             f"L1 bidder '{best['contractor_name']}' has anomaly score "
             f"{best['anomaly_score']}/100 with flags: "
             f"{', '.join(best['flags'])}. "
-            f"InfraAI recommends escalating to human review before award."
+            f"Atlas Assurance recommends escalating to human review before award."
         )
         risk = "HIGH"
     elif best["anomaly_score"] > 25:
@@ -344,9 +344,9 @@ def get_recommendation(tender_id: str) -> dict[str, Any]:
         risk = "MODERATE"
     else:
         reason = (
-            f"Recommend awarding to '{best['contractor_name']}' "
+            f"Atlas Assessment: NCRI threshold satisfied for '{best['contractor_name']}' "
             f"(NCRI: {best['ncri_score']}/100, bid: Rs. {best['bid_amount_cr']} Cr). "
-            f"No significant anomalies detected. Standard L1 compliance confirmed."
+            f"No active violations detected. Lowest eligible bid identified."
         )
         risk = "LOW"
 

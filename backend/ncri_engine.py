@@ -16,7 +16,14 @@ Imported by: main.py, agent.py
 from __future__ import annotations
 
 import datetime
+import json
+import warnings
+from pathlib import Path
 from typing import Any
+
+_BACKEND_DIR        = Path(__file__).parent
+_STORAGE_LEDGER     = _BACKEND_DIR / "storage" / "audit_ledgers.json"
+_LEGACY_LEDGER      = _BACKEND_DIR / "satellite_cache" / "audit_ledgers.json"
 
 # ---------------------------------------------------------------------------
 # NCRI Deduction Weights
@@ -247,6 +254,47 @@ def calculate_ncri_score(violations: list[dict[str, Any]]) -> int:
         deduction = DEDUCTIONS.get(v.get("type", ""), 0)
         score += deduction
     return max(0, score)
+
+
+# ---------------------------------------------------------------------------
+# Ledger Path Resolution (Phase 0 — NCRI Compatibility)
+# ---------------------------------------------------------------------------
+
+def _load_audit_ledgers() -> dict[str, Any]:
+    """
+    Load audit_ledgers.json with a dual-path fallback:
+
+    Priority 1 — storage/audit_ledgers.json  (new canonical location)
+    Priority 2 — satellite_cache/audit_ledgers.json  (legacy location)
+
+    If the legacy path is used, a deprecation warning is emitted.
+    Returns an empty dict if neither file exists.
+    """
+    if _STORAGE_LEDGER.exists():
+        with open(_STORAGE_LEDGER, "r", encoding="utf-8") as f:
+            return json.load(f)
+
+    if _LEGACY_LEDGER.exists():
+        warnings.warn(
+            "[DEPRECATION] Using legacy satellite_cache/audit_ledgers.json. "
+            "Migrate to storage/audit_ledgers.json.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        with open(_LEGACY_LEDGER, "r", encoding="utf-8") as f:
+            return json.load(f)
+
+    return {}
+
+
+def _save_audit_ledgers(ledger: dict[str, Any]) -> None:
+    """
+    Save audit_ledgers.json to the canonical storage/ location.
+    Creates the directory if it does not exist.
+    """
+    _STORAGE_LEDGER.parent.mkdir(parents=True, exist_ok=True)
+    with open(_STORAGE_LEDGER, "w", encoding="utf-8") as f:
+        json.dump(ledger, f, indent=2, ensure_ascii=False)
 
 
 # ---------------------------------------------------------------------------
