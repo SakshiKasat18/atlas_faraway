@@ -47,37 +47,144 @@ CACHE_DIR.mkdir(exist_ok=True)
 DPR_DIR = CACHE_DIR / "dpr"
 DPR_DIR.mkdir(exist_ok=True)
 
-# Real Indian infrastructure AOIs. bbox = [min_lon, min_lat, max_lon, max_lat] WGS84.
-# No reported_progress_pct — it must come from an ingested DPR document (see dpr_extractor.py).
-PROJECTS = {
-    "PRJ-NMA": {
-        "id": "PRJ-NMA",
-        "name": "Navi Mumbai International Airport",
-        "contractor": "Adani Airport Holdings",
-        "location": [18.994, 73.070],
-        "bbox": [73.045, 18.975, 73.095, 19.015],
-        "baseline_date": "2020-12-15",
-        "started": "2018-08-01",
-    },
-    "PRJ-DHL": {
-        "id": "PRJ-DHL",
-        "name": "Dholera Smart City Activation Area",
-        "contractor": "DICDL",
-        "location": [22.213, 72.218],
-        "bbox": [72.190, 22.190, 72.240, 22.240],
-        "baseline_date": "2020-12-15",
-        "started": "2018-01-01",
-    },
-    "PRJ-DME": {
-        "id": "PRJ-DME",
-        "name": "Delhi-Mumbai Expressway (Sohna Segment)",
-        "contractor": "L&T / NHAI",
-        "location": [28.250, 76.920],
-        "bbox": [76.900, 28.230, 76.950, 28.270],
-        "baseline_date": "2020-12-15",
-        "started": "2019-03-01",
-    },
-}
+# ── Project Registry Path ─────────────────────────────────────────────────────
+_REGISTRY_PATH = BASE_DIR / "storage" / "projects_registry.json"
+
+
+def _load_projects() -> dict:
+    """
+    Load projects from storage/projects_registry.json.
+    Falls back to an empty dict if the file does not exist.
+    """
+    if not _REGISTRY_PATH.exists():
+        logger.warning(
+            "[satellite] storage/projects_registry.json not found. "
+            "Run Phase 0 setup to initialise the storage layer."
+        )
+        return {}
+    with open(_REGISTRY_PATH, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    return data.get("projects", {})
+
+
+def _save_projects(projects: dict) -> None:
+    """
+    Persist the full projects dict back to storage/projects_registry.json.
+    Preserves the existing _meta block. Used by POST /projects/register (Phase 1).
+    """
+    _REGISTRY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    if _REGISTRY_PATH.exists():
+        with open(_REGISTRY_PATH, "r", encoding="utf-8") as f:
+            existing = json.load(f)
+    else:
+        existing = {"_meta": {"version": "1.0", "description": "Live project registry"}}
+    existing["projects"] = projects
+    with open(_REGISTRY_PATH, "w", encoding="utf-8") as f:
+        json.dump(existing, f, indent=2, ensure_ascii=False)
+
+
+class ProjectsProxy(dict):
+    def _get_dict(self) -> dict:
+        try:
+            import policy_loader
+            return policy_loader.get_projects_registry()
+        except Exception:
+            try:
+                import policy_loader
+                policy_loader.load_all()
+                return policy_loader.get_projects_registry()
+            except Exception:
+                return _load_projects()
+
+    def __getitem__(self, key):
+        return self._get_dict()[key]
+
+    def __setitem__(self, key, value):
+        d = dict(self._get_dict())
+        d[key] = value
+        _save_projects(d)
+        try:
+            import policy_loader
+            policy_loader.reload()
+        except Exception:
+            pass
+
+    def __delitem__(self, key):
+        d = dict(self._get_dict())
+        del d[key]
+        _save_projects(d)
+        try:
+            import policy_loader
+            policy_loader.reload()
+        except Exception:
+            pass
+
+    def __contains__(self, key):
+        return key in self._get_dict()
+
+    def __iter__(self):
+        return iter(self._get_dict())
+
+    def __len__(self):
+        return len(self._get_dict())
+
+    def keys(self):
+        return self._get_dict().keys()
+
+    def values(self):
+        return self._get_dict().values()
+
+    def items(self):
+        return self._get_dict().items()
+
+    def get(self, key, default=None):
+        return self._get_dict().get(key, default)
+
+    def pop(self, key, default=None):
+        d = dict(self._get_dict())
+        val = d.pop(key, default)
+        _save_projects(d)
+        try:
+            import policy_loader
+            policy_loader.reload()
+        except Exception:
+            pass
+        return val
+
+    def clear(self):
+        _save_projects({})
+        try:
+            import policy_loader
+            policy_loader.reload()
+        except Exception:
+            pass
+
+    def update(self, *args, **kwargs):
+        d = dict(self._get_dict())
+        d.update(*args, **kwargs)
+        _save_projects(d)
+        try:
+            import policy_loader
+            policy_loader.reload()
+        except Exception:
+            pass
+
+    def __repr__(self):
+        return repr(self._get_dict())
+
+
+PROJECTS = ProjectsProxy()
+
+
+def reload_projects_from_registry() -> None:
+    """
+    Refresh the projects registry.
+    Since PROJECTS is a live proxy, this function is now a no-op but kept
+    for backward compatibility with existing callers.
+    """
+    logger.info("[satellite] PROJECTS live proxy is automatically synchronized.")
+
+
 
 # Land cover class codes
 WATER, VEGETATION, BARE_SOIL, BUILT_UP, OTHER = 0, 1, 2, 3, 4
