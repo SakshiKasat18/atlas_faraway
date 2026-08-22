@@ -1,52 +1,38 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AtlasAuth } from "@/components/AtlasAuth";
 import { AtlasDashboard } from "@/components/AtlasDashboard";
-import { getStoredUser, getAtlasToken, clearAtlasToken, atlasGetMe, type AtlasUser } from "@/lib/atlasApi";
+import { getAtlasToken, clearAtlasToken, atlasGetMe, type AtlasUser } from "@/lib/atlasApi";
 
 export default function AtlasPage() {
   const [user, setUser] = useState<AtlasUser | null>(null);
   const [checking, setChecking] = useState(true);
+  const sessionAbortRef = useRef<AbortController | null>(null);
 
   // On mount: attempt to restore session from localStorage
   useEffect(() => {
-    const token = getAtlasToken();
-    const stored = getStoredUser();
-
-    if (!token) {
-      setChecking(false);
-      return;
-    }
-
-    if (stored) {
-      // Fast path: use stored user while verifying token in background
-      setUser(stored);
-      setChecking(false);
-      // Optionally verify token is still valid
-      atlasGetMe()
-        .then((fresh) => {
-          setUser(fresh);
-          localStorage.setItem("atlas_user", JSON.stringify(fresh));
-        })
-        .catch(() => {
-          // Token expired — sign out
+    const controller = new AbortController();
+    sessionAbortRef.current = controller;
+    void Promise.resolve().then(async () => {
+      if (!getAtlasToken()) {
+        setChecking(false);
+        return;
+      }
+      try {
+        const fresh = await atlasGetMe(controller.signal);
+        setUser(fresh);
+        localStorage.setItem("atlas_user", JSON.stringify(fresh));
+      } catch (error: unknown) {
+        if (!(error instanceof DOMException && error.name === "AbortError")) {
           clearAtlasToken();
           setUser(null);
-        });
-    } else {
-      // Have token but no stored user — verify
-      atlasGetMe()
-        .then((u) => {
-          setUser(u);
-          localStorage.setItem("atlas_user", JSON.stringify(u));
-        })
-        .catch(() => {
-          clearAtlasToken();
-          setUser(null);
-        })
-        .finally(() => setChecking(false));
-    }
+        }
+      } finally {
+        if (!controller.signal.aborted) setChecking(false);
+      }
+    });
+    return () => controller.abort();
   }, []);
 
   const handleAuthenticated = (u: AtlasUser) => {
@@ -54,6 +40,7 @@ export default function AtlasPage() {
   };
 
   const handleLogout = () => {
+    sessionAbortRef.current?.abort();
     clearAtlasToken();
     setUser(null);
   };

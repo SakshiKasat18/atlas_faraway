@@ -86,14 +86,16 @@ def parse_document(pdf_path: str, max_pages: int = MAX_PAGES_DEFAULT) -> Process
             total_pdf_pages = len(pdf.pages)
             limit = min(total_pdf_pages, max_pages)
             for i in range(limit):
-                p = pdf.pages[i]
                 page_num = i + 1
                 page_warnings: list[str] = []
                 tables: list[NormalizedTable] = []
                 images: list[PageImage] = []
-
-                # Text extraction
-                raw_text = p.extract_text() or ""
+                try:
+                    p = pdf.pages[i]
+                    raw_text = p.extract_text() or ""
+                except Exception as pe:
+                    warnings.append(f"pdfplumber failed on page {page_num}: {pe}")
+                    continue
 
                 # Table extraction — normalize into rows
                 try:
@@ -109,8 +111,6 @@ def parse_document(pdf_path: str, max_pages: int = MAX_PAGES_DEFAULT) -> Process
                             " | ".join(str(c or "").strip() for c in row)
                             for row in tbl
                         )
-                        # Append table text to page text for legacy extractors
-                        raw_text += "\n" + raw_tbl_text
                         tables.append(NormalizedTable(
                             page=page_num,
                             table_index=t_idx,
@@ -135,7 +135,8 @@ def parse_document(pdf_path: str, max_pages: int = MAX_PAGES_DEFAULT) -> Process
                 except Exception:
                     pass
 
-                char_count = len(raw_text.strip())
+                combined_text = "\n".join([raw_text] + [table.raw_text for table in tables])
+                char_count = len(combined_text.strip())
                 status = PageStatus.SUCCESS if char_count >= MIN_READABLE_CHARS else PageStatus.EMPTY
 
                 plumber_pages[page_num] = ProcessedPage(
@@ -147,25 +148,33 @@ def parse_document(pdf_path: str, max_pages: int = MAX_PAGES_DEFAULT) -> Process
                     tables=tables,
                     images=images,
                     warnings=page_warnings,
+                    native_char_count=char_count,
+                    ocr_required=char_count < OCR_TRIGGER_CHARS,
                 )
     except Exception as e:
         warnings.append(f"pdfplumber failed entirely: {e}")
 
     # ── Pass 2: pypdf fallback for pages with insufficient text ───────────────
-    pages_needing_fallback = set()
+    pages_needing_fallback: set[int] = set()
     if plumber_pages:
         pages_needing_fallback = {n for n, pg in plumber_pages.items() if pg.char_count < OCR_TRIGGER_CHARS}
     else:
-        # pdfplumber completely failed — use pypdf for everything
-        pages_needing_fallback = set(range(1, min(total_pdf_pages or 1, max_pages) + 1))
+        # Page count is established by pypdf below before selecting all pages.
+        pages_needing_fallback = set()
 
     pypdf_text: dict[int, str] = {}
-    if pages_needing_fallback:
+    if pages_needing_fallback or not plumber_pages:
         try:
             import pypdf as _pypdf
             reader = _pypdf.PdfReader(pdf_path)
             if total_pdf_pages == 0:
                 total_pdf_pages = len(reader.pages)
+            if not plumber_pages:
+                pages_needing_fallback = set(range(1, min(len(reader.pages), max_pages) + 1))
+            else:
+                pages_needing_fallback.update(
+                    set(range(1, min(len(reader.pages), max_pages) + 1)) - set(plumber_pages)
+                )
             for i in range(min(len(reader.pages), max_pages)):
                 page_num = i + 1
                 if page_num in pages_needing_fallback:
@@ -204,6 +213,8 @@ def parse_document(pdf_path: str, max_pages: int = MAX_PAGES_DEFAULT) -> Process
                 extraction_method="pypdf_fallback",
                 status=PageStatus.SUCCESS if char_count >= MIN_READABLE_CHARS else PageStatus.EMPTY,
                 warnings=[f"pdfplumber did not process page {page_num}"],
+                native_char_count=char_count,
+                ocr_required=char_count < OCR_TRIGGER_CHARS,
             ))
 
     # ── Pass 3: OCR for still-empty pages (if tesseract + poppler available) ──
@@ -217,17 +228,21 @@ def parse_document(pdf_path: str, max_pages: int = MAX_PAGES_DEFAULT) -> Process
                 f"(tesseract/poppler not installed). These pages are recorded as EMPTY."
             )
         for pg in empty_pages:
-            pg.status = PageStatus.EMPTY
+            pg.status = PageStatus.FAILED
+            pg.warnings.append("OCR required but unavailable")
     else:
         for pg in pages:
             if pg.char_count < OCR_TRIGGER_CHARS:
+                pg.ocr_required = True
+                pg.ocr_attempted = True
                 ocr_text, ocr_conf, ocr_ok = _ocr_page(pdf_path, pg.page)
-                if ocr_ok and ocr_text:
+                if ocr_ok and len(ocr_text.strip()) >= MIN_READABLE_CHARS:
                     pg.text = ocr_text
                     pg.char_count = len(ocr_text.strip())
                     pg.extraction_method = "pytesseract_ocr"
                     pg.status = PageStatus.OCR_FALLBACK
                     pg.ocr_confidence = ocr_conf
+                    pg.ocr_succeeded = True
                     ocr_pages_count += 1
                 else:
                     pg.status = PageStatus.OCR_FAILED
@@ -235,7 +250,7 @@ def parse_document(pdf_path: str, max_pages: int = MAX_PAGES_DEFAULT) -> Process
 
     # ── Compile statistics ────────────────────────────────────────────────────
     pages_processed = len(pages)
-    pages_failed = sum(1 for pg in pages if pg.status == PageStatus.FAILED)
+    pages_failed = sum(1 for pg in pages if pg.status in (PageStatus.FAILED, PageStatus.OCR_FAILED))
     text_pages = sum(1 for pg in pages if pg.extraction_method in ("pdfplumber", "pypdf_fallback") and pg.is_readable)
     table_pages = sum(1 for pg in pages if pg.tables)
     image_pages = sum(1 for pg in pages if pg.images)
@@ -375,6 +390,21 @@ def classify_document(doc: ProcessedDocument) -> dict[str, Any]:
 # ══════════════════════════════════════════════════════════════════════════════
 # SUBSYSTEM 3: STRUCTURED FACT EXTRACTION (all page-provenance aware)
 # ══════════════════════════════════════════════════════════════════════════════
+
+def _source_method(page: dict, table: bool = False) -> Optional[str]:
+    if table:
+        return "table"
+    if not page or not page.get("extraction_method"):
+        return None
+    return "OCR" if page.get("extraction_method") == "OCR" else "native_text"
+
+
+def _normalize_doubled_line(line: str) -> str:
+    pairs = sum(1 for i in range(0, len(line) - 1, 2) if line[i] == line[i + 1])
+    if pairs >= 4 and pairs / max(1, len(line) // 2) > 0.35:
+        return re.sub(r"(.)\1", r"\1", line)
+    return line
+
 
 def _extract_budget(pages: list[dict]) -> tuple[Optional[float], Optional[int], Optional[str]]:
     """Extract sanctioned budget in Crore with page provenance."""
@@ -541,34 +571,47 @@ def _parse_date_from_text(text: str) -> Optional[str]:
 
 def _extract_project_identifiers(pages: list[dict]) -> dict[str, Any]:
     """Extract project name, authority, contractor from first 5 pages."""
-    full_text = "\n".join(p.get("text", "") for p in pages[:5])
+    patterns = {
+        "project_name": r'(?:name\s+of\s+(?:the\s+)?project|project\s+title|work\s+name|project\s+name|detailed\s+project\s+report)[ \t:\-=]+([^\n\r]+)',
+        "authority": r'(?:submitted\s+to|implementing\s+agency|executing\s+agency|client\s+authority|employer|client|owner)[ \t:\-=]+([^\n\r]+)',
+        "contractor": r'(?:epc\s+contractor|main\s+contractor|concessionaire|contractor)[ \t:\-=]+([^\n\r]+)',
+    }
+    values: dict[str, Any] = {key: None for key in patterns}
+    provenance: dict[str, Any] = {}
+    for page in pages[:15]:
+        raw_text = page.get("text", "")
+        text = "\n".join(_normalize_doubled_line(line) for line in raw_text.splitlines())
+        for field, pattern in patterns.items():
+            if values[field] is not None:
+                continue
+            match = re.search(pattern, text, re.IGNORECASE)
+            if match:
+                values[field] = match.group(1).strip()[:200]
+                provenance[field] = {
+                    "page": page.get("page"),
+                    "snippet": text[max(0, match.start() - 20):match.end() + 40].strip(),
+                    "extraction_method": _source_method(page),
+                }
 
-    name_match = re.search(
-        r'(?:name\s+of\s+(?:the\s+)?project|project\s+title|work\s+name|project\s+name)'
-        r'[\s:\-=]+([^\n\r]+)',
-        full_text, re.IGNORECASE
-    )
-    project_name = name_match.group(1).strip()[:200] if name_match else None
-
-    auth_match = re.search(
-        r'(?:implementing\s+agency|executing\s+agency|client\s+authority|client|owner)'
-        r'[\s:\-=]+([^\n\r]+)',
-        full_text, re.IGNORECASE
-    )
-    # Do not match "authority" standalone — too broad
-    authority = auth_match.group(1).strip()[:200] if auth_match else None
-
-    contractor_match = re.search(
-        r'(?:epc\s+contractor|main\s+contractor|concessionaire|contractor)'
-        r'[\s:\-=]+([^\n\r]+)',
-        full_text, re.IGNORECASE
-    )
-    contractor = contractor_match.group(1).strip()[:200] if contractor_match else None
+    if values["authority"] is None:
+        for page in pages[:5]:
+            text = page.get("text", "")
+            match = re.search(
+                r'\bThe\s+([^\n]{3,120}?)\s+\([A-Z]{2,}\)\s+is\s+a\s+society\s+registered',
+                text,
+            )
+            if match:
+                values["authority"] = match.group(1).strip()
+                provenance["authority"] = {
+                    "page": page.get("page"),
+                    "snippet": match.group(0),
+                    "extraction_method": _source_method(page),
+                }
+                break
 
     return {
-        "project_name": project_name,
-        "authority": authority,
-        "contractor": contractor,
+        **values,
+        "provenance": provenance,
     }
 
 
@@ -686,6 +729,7 @@ def _extract_milestones(pages: list[dict], total_budget_cr: Optional[float]) -> 
                 "financial_value_cr": val_cr,
                 "source_page": pn,
                 "evidence_snippet": snippet,
+                "extraction_method": _source_method(p),
             })
             seq += 1
 
@@ -730,6 +774,51 @@ def _extract_boq_items(pages: list[dict]) -> tuple[list[dict], str]:
         txt = p.get("text", "")
         pn = p.get("page")
 
+        # Prefer normalized table cells over reconstructed text when available.
+        for table in p.get("tables", []):
+            headers = [h.lower().strip() for h in table.headers]
+            rows = table.rows
+            column_aliases = {
+                "item": ("item", "item no", "sr", "s.no", "serial"),
+                "description": ("description", "particular", "work item"),
+                "quantity": ("quantity", "qty"),
+                "unit": ("unit", "uom"),
+                "rate": ("rate", "unit rate"),
+                "amount": ("amount", "total"),
+            }
+            columns = {
+                name: next((i for i, header in enumerate(headers) if any(alias in header for alias in aliases)), None)
+                for name, aliases in column_aliases.items()
+            }
+            if columns["quantity"] is None or columns["rate"] is None or columns["amount"] is None:
+                continue
+            for row in rows:
+                try:
+                    def cell(name: str) -> str:
+                        index = columns[name]
+                        return row[index].strip() if index is not None and index < len(row) else ""
+
+                    qty = float(re.sub(r"[^\d.\-]", "", cell("quantity")))
+                    rate = float(re.sub(r"[^\d.\-]", "", cell("rate")))
+                    amount = float(re.sub(r"[^\d.\-]", "", cell("amount")))
+                    description = cell("description")
+                    if not description:
+                        continue
+                    boq.append({
+                        "item_id": cell("item") or str(len(boq) + 1),
+                        "description": description[:150],
+                        "quantity": qty,
+                        "unit": cell("unit"),
+                        "rate": rate,
+                        "amount": amount,
+                        "source_page": pn,
+                        "evidence_snippet": " | ".join(row)[:300],
+                        "extraction_method": "table",
+                    })
+                    boq_page_found = True
+                except (ValueError, IndexError):
+                    continue
+
         # Pipe-delimited rows
         for m in boq_pipe_regex.finditer(txt):
             boq_page_found = True
@@ -745,7 +834,8 @@ def _extract_boq_items(pages: list[dict]) -> tuple[list[dict], str]:
                     "rate": rate,
                     "amount": amount,
                     "source_page": pn,
-                    "extraction_method": "pipe_delimited",
+                    "evidence_snippet": m.group(0)[:300],
+                    "extraction_method": _source_method(p),
                 })
             except ValueError:
                 pass
@@ -766,10 +856,20 @@ def _extract_boq_items(pages: list[dict]) -> tuple[list[dict], str]:
                         "rate": rate,
                         "amount": amount,
                         "source_page": pn,
-                        "extraction_method": "space_aligned",
+                        "evidence_snippet": m.group(0)[:300],
+                        "extraction_method": _source_method(p),
                     })
                 except ValueError:
                     pass
+
+    unique: list[dict] = []
+    seen = set()
+    for item in boq:
+        key = (item.get("source_page"), item.get("item_id"), item.get("description"), item.get("amount"))
+        if key not in seen:
+            seen.add(key)
+            unique.append(item)
+    boq = unique
 
     # Determine completeness
     if not boq_page_found and not boq:
@@ -786,41 +886,283 @@ def _extract_boq_items(pages: list[dict]) -> tuple[list[dict], str]:
 
 def _extract_technical_facts(pages: list[dict]) -> dict[str, Any]:
     """
-    Extract technical parameters. Each extracted fact retains page provenance.
-    Returns dict of {field: {"value": v, "page": n, "snippet": s}}.
+    Extract technical parameters across Road, Bridge, Building, and Drainage domains.
+    Each extracted fact retains page provenance: {field: {"value": v, "page": n, "snippet": s}}.
     """
     facts: dict[str, Any] = {}
 
-    def _find_fact(pages, pattern: str, field: str, converter=float):
-        regex = re.compile(pattern, re.IGNORECASE)
-        for p in pages:
-            txt = p.get("text", "")
-            m = regex.search(txt)
-            if m:
-                # Find first non-empty capture group
-                matched_val = next((g for g in m.groups() if g is not None), None)
-                if matched_val is not None:
-                    try:
-                        val = converter(matched_val.replace(",", ""))
-                        snippet = txt[max(0, m.start()-20): min(len(txt), m.end()+30)].strip()
-                        facts[field] = {"value": val, "page": p.get("page"), "snippet": snippet}
-                        return
-                    except (ValueError, IndexError):
-                        pass
+    def _find_fact(pages, patterns: list[str], field: str, converter=float, unit_expected=""):
+        for pattern in patterns:
+            regex = re.compile(pattern, re.IGNORECASE)
+            for p in pages:
+                txt = p.get("text", "")
+                m = regex.search(txt)
+                if m:
+                    matched_val = next((g for g in m.groups() if g is not None), None)
+                    if matched_val is not None:
+                        try:
+                            val = converter(matched_val.replace(",", ""))
+                            snippet = txt[max(0, m.start() - 30): min(len(txt), m.end() + 40)].strip()
+                            facts[field] = {
+                                "value": val,
+                                "page": p.get("page"),
+                                "snippet": snippet,
+                                "unit": unit_expected,
+                                "extraction_method": _source_method(p),
+                            }
+                            return
+                        except (ValueError, IndexError):
+                            pass
 
-    _find_fact(pages, r'(?:carriageway\s+width|width\s+of\s+carriageway)[\s:\-=]+(\d+(?:\.\d+)?)\s*m',
-               "carriageway_width_m")
-    _find_fact(pages, r'(?:number\s+of\s+lanes|lanes?)[\s:\-=]+(\d+)|(\d+)\s*[-–]?\s*lane', "lanes", int)
-    _find_fact(pages, r'staircase\s+width[\s:\-=]+(\d+(?:\.\d+)?)\s*m', "staircase_width_m")
-    _find_fact(pages, r'building\s+height[\s:\-=]+(\d+(?:\.\d+)?)\s*m', "building_height_m")
-    _find_fact(pages, r'bridge\s+carriageway[\s:\-=]+(\d+(?:\.\d+)?)\s*m', "bridge_carriageway_width_m")
-    _find_fact(pages, r'sewer\s+diameter[\s:\-=]+(\d+(?:\.\d+)?)\s*mm', "min_sewer_diameter_mm")
-    _find_fact(pages, r'(?:total\s+(?:project\s+)?length|project\s+length)[\s:\-=]+(\d+(?:\.\d+)?)\s*km',
-               "project_length_km")
-    _find_fact(pages, r'design\s+speed[\s:\-=]+(\d+)\s*km', "design_speed_kmph")
-    _find_fact(pages, r'design\s+(?:period|life)[\s:\-=]+(\d+)\s*year', "design_life_years")
+    def _find_text_fact(patterns: list[str], field: str):
+        for pattern in patterns:
+            regex = re.compile(pattern, re.IGNORECASE)
+            for page in pages:
+                text = page.get("text", "")
+                match = regex.search(text)
+                if match:
+                    value = next((group for group in match.groups() if group), match.group(0)).strip()
+                    if "....." in value:
+                        continue
+                    facts[field] = {
+                        "value": value[:200],
+                        "page": page.get("page"),
+                        "snippet": text[max(0, match.start() - 30):match.end() + 40].strip(),
+                        "unit": "",
+                        "extraction_method": _source_method(page),
+                    }
+                    return
+
+    # ── 1. Highway & Road Parameters ──────────────────────────────────────────
+    _find_fact(pages, [
+        r'(?:carriageway\s+width|width\s+of\s+carriageway|carriageway)[\s:\-=]+(\d+(?:\.\d+)?)\s*(?:m|meter|metre)?',
+        r'(\d+(?:\.\d+)?)\s*m\s*(?:wide\s+)?carriageway',
+    ], "carriageway_width_m", float, "m")
+
+    _find_fact(pages, [
+        r'(?:number\s+of\s+lanes|lane\s+configuration|lanes?)[\s:\-=]+(\d+)',
+        r'(\d+)\s*[-–]?\s*lane\b',
+    ], "lanes", int, "lanes")
+
+    _find_fact(pages, [
+        r'(?:road\s+width|formation\s+width|right\s+of\s+way|row)[\s:\-=]+(\d+(?:\.\d+)?)\s*(?:m|meter)?',
+    ], "road_width_m", float, "m")
+
+    _find_fact(pages, [
+        r'(?:lane\s+width|width\s+of\s+lane)[\s:\-=]+(\d+(?:\.\d+)?)\s*(?:m|meter)?',
+    ], "lane_width_m", float, "m")
+
+    _find_fact(pages, [
+        r'(?:design\s+speed|speed\s+limit)[\s:\-=]+(\d+)\s*(?:kmph|km/h|km)',
+    ], "design_speed_kmph", int, "kmph")
+
+    _find_fact(pages, [
+        r'(?:total\s+(?:project\s+)?length|project\s+length|corridor\s+length)[\s:\-=]+(\d+(?:\.\d+)?)\s*(?:km|kms)',
+    ], "project_length_km", float, "km")
+
+    _find_fact(pages, [
+        r'(?:design\s+(?:period|life)|service\s+life)[\s:\-=]+(\d+)\s*years?',
+    ], "design_life_years", int, "years")
+
+    _find_fact(pages, [
+        r'(?:pavement\s+thickness|crust\s+thickness|total\s+crust)[\s:\-=]+(\d+(?:\.\d+)?)\s*(?:mm)?',
+    ], "pavement_thickness_mm", float, "mm")
+    _find_fact(pages, [r'(?:paved\s+shoulder\s+width|shoulder\s+width)[\s:\-=]+(\d+(?:\.\d+)?)\s*m'], "shoulder_width_m", float, "m")
+    _find_text_fact([r'(?:pavement\s+(?:type|design)|type\s+of\s+pavement)[\s:\-=]+([^\n\r]+)'], "pavement_design")
+    _find_fact(pages, [r'(?:design\s+)?cbr[\s:\-=]+(\d+(?:\.\d+)?)\s*%?'], "cbr_pct", float, "%")
+    _find_fact(pages, [r'(?:design\s+traffic|traffic\s+loading)[\s:\-=]+(\d+(?:\.\d+)?)\s*(?:msa|million\s+standard\s+axles)'], "msa", float, "MSA")
+    _find_fact(pages, [r'(?:maximum\s+)?superelevation[\s:\-=]+(\d+(?:\.\d+)?)\s*%?'], "superelevation_pct", float, "%")
+    _find_fact(pages, [r'(?:vertical\s+clearance|clear\s+height)[\s:\-=]+(\d+(?:\.\d+)?)\s*m'], "vertical_clearance_m", float, "m")
+
+    # ── 2. Building & Civil Infrastructure Parameters ─────────────────────────
+    _find_fact(pages, [
+        r'(?:staircase\s+width|stair\s+width|width\s+of\s+staircase|flight\s+width)[\s:\-=]+(\d+(?:\.\d+)?)\s*(?:m|meter)?',
+    ], "staircase_width_m", float, "m")
+
+    _find_fact(pages, [
+        r'(?:building\s+height|total\s+height|height\s+of\s+building|structure\s+height)[\s:\-=]+(\d+(?:\.\d+)?)\s*(?:m|meter)?',
+    ], "building_height_m", float, "m")
+
+    _find_fact(pages, [
+        r'(?:floor\s+count|number\s+of\s+floors|storeys?|stories)[\s:\-=]+(\d+)',
+        r'(?:g\s*\+\s*(\d+))\s*(?:floors?|storeys?)',
+    ], "floor_count", int, "floors")
+
+    _find_fact(pages, [
+        r'(?:front\s+setback|front\s+margin|setback\s+front)[\s:\-=]+(\d+(?:\.\d+)?)\s*(?:m|meter)?',
+    ], "setback_front_m", float, "m")
+
+    _find_fact(pages, [
+        r'(?:rear\s+setback|rear\s+margin|setback\s+rear)[\s:\-=]+(\d+(?:\.\d+)?)\s*(?:m|meter)?',
+    ], "setback_rear_m", float, "m")
+
+    _find_fact(pages, [
+        r'(?:side\s+setback|side\s+margin|setback\s+side)[\s:\-=]+(\d+(?:\.\d+)?)\s*(?:m|meter)?',
+    ], "setback_side_m", float, "m")
+
+    _find_fact(pages, [
+        r'(?:floor\s+area\s+ratio(?:\s*\([a-z0-9_\-]+\))?|floor\s+space\s+index(?:\s*\([a-z0-9_\-]+\))?|\bfar\b|\bfsi\b)[\s:\-=]+(\d+(?:\.\d+)?)',
+    ], "far", float, "")
+
+    _find_fact(pages, [
+        r'(?:plot\s+area|site\s+area|total\s+site\s+area)[\s:\-=]+(\d+(?:\.\d+)?)\s*(?:sq\.?\s*m|sqm|m2)?',
+    ], "plot_area_sqm", float, "sqm")
+
+    _find_fact(pages, [
+        r'(?:built\s+up\s+area|total\s+built\s+up|gross\s+built\s+up)[\s:\-=]+(\d+(?:\.\d+)?)\s*(?:sq\.?\s*m|sqm|m2)?',
+    ], "built_up_area_sqm", float, "sqm")
+
+    _find_fact(pages, [
+        r'(?:corridor\s+width|passageway\s+width|passage\s+width)[\s:\-=]+(\d+(?:\.\d+)?)\s*(?:m|meter)?',
+    ], "corridor_width_m", float, "m")
+    _find_text_fact([r'(?:occupancy\s+(?:type|classification)|building\s+occupancy)[\s:\-=]+([^\n\r]+)'], "occupancy")
+    _find_text_fact([r'(?:structure\s+type|structural\s+system)[\s:\-=]+([^\n\r]+)', r'(RCC\s+framed\s+structure[^\n\r]*)'], "structure_type")
+    _find_fact(pages, [r'(?:basic\s+wind\s+speed)[^\d]{0,20}(\d+(?:\.\d+)?)\s*m/sec'], "basic_wind_speed_mps", float, "m/s")
+    _find_fact(pages, [r'(?:seismic\s+zone\s+factor)[^\d]{0,20}(\d+(?:\.\d+)?)'], "seismic_zone_factor", float, "")
+    _find_fact(pages, [r'(?:importance\s+factor)[^\d]{0,20}(\d+(?:\.\d+)?)'], "importance_factor", float, "")
+    _find_text_fact([r'(?:soil\s+type)[\s:=]+([^\n\r]+)'], "soil_type")
+    _find_fact(pages, [r'(?:response\s+reduction\s+factor)[^\d]{0,20}(\d+(?:\.\d+)?)'], "response_reduction_factor", float, "")
+    _find_text_fact([r'(?:RCC\s+GRADE)[\s:=]+([^\n\r]+)'], "rcc_grade")
+    _find_fact(pages, [r'(?:reinft\s+steel\s+grade)[^\d]{0,20}(\d+(?:\.\d+)?)'], "reinforcement_grade_mpa", float, "MPa")
+    _find_fact(pages, [r'(?:foundations?)[\s:\-]+(\d+(?:\.\d+)?)\s*mm'], "foundation_clear_cover_mm", float, "mm")
+    _find_fact(pages, [r'(?:columns?)[\s:\-]+(\d+(?:\.\d+)?)\s*mm'], "column_clear_cover_mm", float, "mm")
+    _find_fact(pages, [r'(?:slabs?)[\s:\-]+(\d+(?:\.\d+)?)\s*mm'], "slab_clear_cover_mm", float, "mm")
+    _find_fact(pages, [r'(?:altitude)[\s:\-=]+(\d+(?:\.\d+)?)\s*meters?'], "site_altitude_m", float, "m")
+    _find_fact(pages, [r'(\d+)\s+Nos\s+Staircase'], "staircase_count", int, "")
+    _find_fact(pages, [r'(\d+)\s+Nos\s+Lift\s+Well'], "lift_well_count", int, "")
+
+    # ── 3. Bridge & Flyover Parameters ────────────────────────────────────────
+    _find_fact(pages, [
+        r'(?:bridge\s+carriageway|bridge\s+deck\s+width|deck\s+width)[\s:\-=]+(\d+(?:\.\d+)?)\s*(?:m|meter)?',
+    ], "bridge_carriageway_width_m", float, "m")
+
+    _find_fact(pages, [
+        r'(?:bridge\s+span|span\s+length|clear\s+span)[\s:\-=]+(\d+(?:\.\d+)?)\s*(?:m|meter)?',
+    ], "bridge_span_m", float, "m")
+
+    _find_fact(pages, [
+        r'(?:girder\s+depth|depth\s+of\s+girder)[\s:\-=]+(\d+(?:\.\d+)?)\s*(?:m|meter|mm)?',
+    ], "girder_depth_m", float, "m")
+    _find_text_fact([r'(?:foundation\s+type|type\s+of\s+foundation)[\s:\-=]+([^\n\r]+)'], "foundation_type")
+    _find_text_fact([r'(?:bearing\s+type|type\s+of\s+bearing)[\s:\-=]+([^\n\r]+)'], "bearing_type")
+    _find_text_fact([r'(?:(?:bridge|superstructure|substructure)\s+design\s+parameters?)[\s:\-=]+([^\n\r]+)'], "bridge_design_parameters")
+
+    # ── 4. Drainage & Sewerage Parameters ─────────────────────────────────────
+    _find_fact(pages, [
+        r'(?:sewer\s+diameter|pipe\s+diameter|dia\s+of\s+pipe)[\s:\-=]+(\d+(?:\.\d+)?)\s*mm',
+    ], "min_sewer_diameter_mm", float, "mm")
+
+    _find_fact(pages, [
+        r'(?:drainage\s+capacity|design\s+discharge|peak\s+discharge)[\s:\-=]+(\d+(?:\.\d+)?)\s*(?:lps|l/s|cumec)',
+    ], "drainage_capacity_lps", float, "lps")
+    _find_text_fact([r'(?:drain\s+(?:size|dimensions?)|size\s+of\s+drain)[\s:\-=]+([^\n\r]+)'], "drain_dimensions")
+    _find_fact(pages, [r'(?:drain(?:age)?\s+slope|longitudinal\s+slope)[\s:\-=]+(\d+(?:\.\d+)?)\s*%'], "drain_slope_pct", float, "%")
+    _find_text_fact([r'(cross\s+drainage[^\n\r]{0,160})'], "cross_drainage")
+    _find_text_fact([r'(side\s+drainage[^\n\r]{0,160}|side\s+drains?[^\n\r]{0,160})'], "side_drainage")
 
     return facts
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# SUBSYSTEM 3B: DETERMINISTIC 0–100 RISK SCORING & RECOMMENDATION ENGINE
+# ══════════════════════════════════════════════════════════════════════════════
+
+def calculate_deterministic_risk_score(
+    cost_variance_pct: Optional[float],
+    boq_completeness: str,
+    technical_findings: list[dict],
+    clearance_findings: list[dict],
+) -> dict[str, Any]:
+    """
+    Algorithmic 0–100 Multi-Dimensional Risk Scoring Engine:
+      1. Cost Integrity Risk (Max 40 points):
+         - BOQ completeness level (NO_BOQ: 25 pts, PARTIAL: 15 pts, UNREADABLE: 20 pts, COMPLETE: 0 pts)
+         - BOQ rate/budget variance > 10%: +15 pts
+      2. Technical Completeness Risk (Max 30 points):
+         - Mandatory rule violations (FAIL): +10 pts each
+         - Warnings / Insufficient Evidence on mandatory rules: +3 pts each
+      3. Clearance Completeness Risk (Max 30 points):
+         - Evaluated statutory clearances (EIA, Forest, Land Acquisition, NOCs)
+         - Expired clearance (WARNING): +3 pts each
+         - Missing / Insufficient Evidence clearance: +6 pts each
+
+    Total Risk Score: 0 (Flawless) to 100 (Critical Failure)
+    Compliance Score: 100 - Total Risk Score
+    Recommendation (Deterministic):
+      - 0–25: APPROVE (Low Risk)
+      - 26–50: APPROVE_WITH_CONDITIONS (Moderate Risk)
+      - 51–75: SEND_BACK (High Risk)
+      - 76–100: ESCALATE_TO_VIGILANCE (Critical Risk)
+    """
+    # ── 1. Cost Integrity (max 40) ───────────────────────────────────────────
+    cost_risk = 0.0
+    cost_notes = []
+    if boq_completeness in ("NO_BOQ", "UNREADABLE_BOQ"):
+        cost_risk += 25.0
+        cost_notes.append(f"BOQ schedule is '{boq_completeness}' (+25 pts)")
+    elif boq_completeness == "PARTIAL":
+        cost_risk += 15.0
+        cost_notes.append("Partial BOQ schedule extracted (+15 pts)")
+
+    if cost_variance_pct is not None and cost_variance_pct > 10.0:
+        cost_risk += 15.0
+        cost_notes.append(f"Cost variance {round(cost_variance_pct, 1)}% exceeds 10% tolerance (+15 pts)")
+
+    cost_risk = min(40.0, cost_risk)
+
+    # ── 2. Technical Completeness (max 30) ───────────────────────────────────
+    tech_risk = 0.0
+    tech_fails = sum(1 for f in technical_findings if f.get("status") == "FAIL" and f.get("severity") == "mandatory")
+    tech_warns = sum(1 for f in technical_findings if f.get("status") in ("WARNING", "INSUFFICIENT_EVIDENCE") and f.get("severity") == "mandatory")
+
+    tech_risk += (tech_fails * 10.0)
+    tech_risk += (tech_warns * 3.0)
+    tech_risk = min(30.0, tech_risk)
+
+    # ── 3. Clearance Completeness (max 30) ───────────────────────────────────
+    clearance_risk = 0.0
+    clear_missing = sum(1 for c in clearance_findings if c.get("status") in ("MISSING", "INSUFFICIENT_EVIDENCE"))
+    clear_expired = sum(1 for c in clearance_findings if c.get("status") in ("EXPIRED", "WARNING"))
+
+    clearance_risk += (clear_missing * 6.0)
+    clearance_risk += (clear_expired * 3.0)
+    clearance_risk = min(30.0, clearance_risk)
+
+    # ── Total Score & Recommendation ────────────────────────────────────────
+    total_risk = round(cost_risk + tech_risk + clearance_risk, 1)
+    total_risk = min(100.0, max(0.0, total_risk))
+    compliance_pct = round(100.0 - total_risk, 1)
+
+    if total_risk <= 25.0:
+        recommendation = "APPROVE"
+        rec_label = "Recommended for Project Sanction"
+        risk_level = "LOW"
+    elif total_risk <= 50.0:
+        recommendation = "APPROVE_WITH_CONDITIONS"
+        rec_label = "Approve with Conditional Clearances"
+        risk_level = "MODERATE"
+    elif total_risk <= 75.0:
+        recommendation = "SEND_BACK"
+        rec_label = "Return to Contractor for Correction"
+        risk_level = "HIGH"
+    else:
+        recommendation = "ESCALATE_TO_VIGILANCE"
+        rec_label = "Escalate to Vigilance / Technical Audit Cell"
+        risk_level = "CRITICAL"
+
+    return {
+        "total_risk_score": total_risk,
+        "compliance_pct": compliance_pct,
+        "risk_level": risk_level,
+        "recommendation": recommendation,
+        "recommendation_label": rec_label,
+        "breakdown": {
+            "cost_integrity_risk": {"score": cost_risk, "max": 40.0, "notes": cost_notes},
+            "technical_completeness_risk": {"score": tech_risk, "max": 30.0, "fails": tech_fails, "warnings": tech_warns},
+            "clearance_completeness_risk": {"score": clearance_risk, "max": 30.0, "missing": clear_missing, "expired": clear_expired},
+        },
+    }
+
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1001,11 +1343,13 @@ def evaluate_compliance_full(
         "evaluated": 0,
         "passed": 0,
         "failed": 0,
+        "warnings": 0,
         "not_checked": 0,
         "insufficient_evidence": 0,
         "not_applicable": 0,
         "skipped": 0,
         "skipped_reasons": [],
+        "silent_drops": 0,
     }
 
     # Build text-based violation evidence from DPR pages
@@ -1043,8 +1387,10 @@ def evaluate_compliance_full(
         status = result.get("status", "NOT_CHECKED")
         if status == "PASS":
             rule_accounting["passed"] += 1
-        elif status in ("FAIL", "WARNING"):
+        elif status == "FAIL":
             rule_accounting["failed"] += 1
+        elif status == "WARNING":
+            rule_accounting["warnings"] += 1
         elif status == "INSUFFICIENT_EVIDENCE":
             rule_accounting["insufficient_evidence"] += 1
         else:
@@ -1283,6 +1629,35 @@ def process_dpr_file_v2(
     )
     all_findings = compliance_result["findings"]
 
+    # ── Stage 6B: Deterministic 0–100 Risk Scoring & Recommendation ──────────
+    cost_check = next((c for c in consistency.get("checks", []) if c.get("check_name") == "BOQ Aggregate Cost Verification"), None)
+    cost_diff_pct = None
+    if cost_check and cost_check.get("status") in ("WARNING", "FAIL"):
+        try:
+            m = re.search(r'([\d\.]+)%', cost_check.get("reason", ""))
+            if m:
+                cost_diff_pct = float(m.group(1))
+        except Exception:
+            pass
+
+    clearance_categories = {
+        "Statutory Clearances", "Clearance", "Clearances",
+        "Clearances & Environmental", "Clearances & Forest",
+        "Land Acquisition & RoW", "Local Approvals", "Utility Clearances",
+    }
+    clearance_findings = [f for f in all_findings if f.get("category") in clearance_categories]
+    tech_findings = [f for f in all_findings if f.get("category") not in clearance_categories]
+
+    risk_result = calculate_deterministic_risk_score(
+        cost_variance_pct=cost_diff_pct,
+        boq_completeness=boq_completeness,
+        technical_findings=tech_findings,
+        clearance_findings=clearance_findings,
+    )
+    consistency["risk_score"] = risk_result
+    consistency["recommendation"] = risk_result["recommendation"]
+    consistency["recommendation_label"] = risk_result["recommendation_label"]
+
     # ── Stage 7: Build Baseline Payload ──────────────────────────────────────
     # Flatten technical facts for storage (keep values, not provenance structs)
     flat_facts = {k: (v["value"] if isinstance(v, dict) and "value" in v else v)
@@ -1302,19 +1677,37 @@ def process_dpr_file_v2(
         "boq_completeness": boq_completeness,
         "milestones": milestones,
         "provenance": {
-            "budget": {"page": budget_page, "snippet": budget_snippet},
+            **ident.get("provenance", {}),
+            "budget": {
+                "page": budget_page,
+                "snippet": budget_snippet,
+                "extraction_method": _source_method(next((p for p in legacy_pages if p.get("page") == budget_page), {})),
+            },
             "duration": {
                 "page": timeline.get("duration_page"),
                 "snippet": timeline.get("duration_snippet"),
+                "extraction_method": _source_method(next((p for p in legacy_pages if p.get("page") == timeline.get("duration_page")), {})),
             },
             "commencement": {
                 "page": timeline.get("commencement_page"),
                 "date": timeline.get("commencement_date"),
+                "extraction_method": _source_method(next((p for p in legacy_pages if p.get("page") == timeline.get("commencement_page")), {})),
             },
             "completion": {
                 "page": timeline.get("completion_page"),
                 "date": timeline.get("target_completion_date"),
+                "extraction_method": _source_method(next((p for p in legacy_pages if p.get("page") == timeline.get("completion_page")), {})),
             },
+            "boq": {
+                "pages": [
+                    p.get("page") for p in legacy_pages
+                    if any(term in p.get("text", "").lower() for term in ("bill of quantities", "schedule of quantities"))
+                ],
+                "extraction_method": "table" if boq_items else None,
+                "reason": None if boq_items else "BOQ references were found, but no table contained item, quantity, unit, rate, and amount columns.",
+            },
+            "milestones": milestones,
+            "technical_facts": facts,
         },
         "deterministic_checks": consistency,
         "technical_facts_with_provenance": flat_facts_with_provenance,
@@ -1333,6 +1726,7 @@ def process_dpr_file_v2(
         "baseline": baseline_payload,
         "compliance_findings": all_findings,
         "compliance_accounting": compliance_result["accounting"],
+        "section_coverage": validation_result.get("section_coverage", {}),
     }
 
 

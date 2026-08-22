@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback, useMemo } from "react";
+import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import {
   ShieldCheck,
   FileText,
@@ -11,7 +11,6 @@ import {
   AlertTriangle,
   ChevronRight,
   Building2,
-  Calendar,
   DollarSign,
   Activity,
   ClipboardList,
@@ -28,13 +27,11 @@ import {
   MapPin,
   Check,
   Scale,
-  Sparkles,
   TreePine,
   Layers,
-  FileCheck2,
-  Info,
   Trash2,
   X,
+  Clock,
 } from "lucide-react";
 import {
   atlasListProjects,
@@ -43,6 +40,7 @@ import {
   atlasListDprs,
   atlasProcessDpr,
   atlasDeleteDpr,
+  atlasDeleteProject,
   atlasGetBaseline,
   atlasApproveBaseline,
   atlasGetComplianceFindings,
@@ -57,19 +55,6 @@ import {
 } from "@/lib/atlasApi";
 
 // ── Helpers & Badges ──────────────────────────────────────────────────────────
-
-/** Returns true for synthetic/demo DPR filenames that should be visually demoted. */
-function isDemoFile(fileName: string): boolean {
-  const name = fileName.toLowerCase();
-  return (
-    name.includes("synthetic") ||
-    name.includes("sample_dpr") ||
-    name.includes("test_dpr") ||
-    name.includes("demo_dpr") ||
-    name.includes("_synthetic") ||
-    name.includes("fake")
-  );
-}
 
 /** Human-readable status label for DPR validation status values. */
 function humanStatus(status: string): string {
@@ -103,6 +88,7 @@ const SEVERITY_STYLE: Record<string, string> = {
   mandatory:     "text-red-400 bg-red-500/10 border-red-500/20",
   conditional:   "text-amber-400 bg-amber-500/10 border-amber-500/20",
   best_practice: "text-blue-400 bg-blue-500/10 border-blue-500/20",
+  advisory:      "text-blue-400 bg-blue-500/10 border-blue-500/20",
 };
 
 const FINDING_STATUS_STYLE: Record<string, { text: string; bg: string }> = {
@@ -124,18 +110,25 @@ type Props = {
   onLogout: () => void;
 };
 
+function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "AbortError";
+}
+
 // ── Main Dashboard ────────────────────────────────────────────────────────────
 
 export function AtlasDashboard({ user, onLogout }: Props) {
   const isAuthority  = user.role === "AUTHORITY";
   const isContractor = user.role === "CONTRACTOR";
-  const isInspector  = user.role === "INSPECTOR";
 
   // State: Projects
   const [projects, setProjects]       = useState<AtlasProject[]>([]);
   const [projLoading, setProjLoading] = useState(true);
   const [selectedProj, setSelectedProj] = useState<AtlasProject | null>(null);
   const [showCreateProj, setShowCreateProj] = useState(false);
+  const [projectError, setProjectError] = useState<string | null>(null);
+  const [deletingProject, setDeletingProject] = useState<AtlasProject | null>(null);
+  const [projectDeleteLoading, setProjectDeleteLoading] = useState(false);
+  const [projectDeleteError, setProjectDeleteError] = useState<string | null>(null);
 
   // State: DPRs
   const [dprs, setDprs]               = useState<AtlasDprDocument[]>([]);
@@ -150,6 +143,8 @@ export function AtlasDashboard({ user, onLogout }: Props) {
   const [baselineLoading, setBaselineLoading] = useState(false);
   const [findings, setFindings]         = useState<AtlasComplianceFinding[]>([]);
   const [findingsLoading, setFindingsLoading] = useState(false);
+  const [baselineError, setBaselineError] = useState<string | null>(null);
+  const [findingsError, setFindingsError] = useState<string | null>(null);
   const [approvingBaseline, setApprovingBaseline] = useState(false);
   const [approvalNotes, setApprovalNotes] = useState("");
   const [showApproveConfirm, setShowApproveConfirm] = useState(false);
@@ -157,13 +152,14 @@ export function AtlasDashboard({ user, onLogout }: Props) {
   // State: Audit logs
   const [auditLogs, setAuditLogs]       = useState<AtlasAuditLog[]>([]);
   const [auditLoading, setAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState<string | null>(null);
 
   // State: View tab
   const [activeTab, setActiveTab] = useState<"baseline" | "compliance" | "audit">("baseline");
 
   // State: Create project form
   const [newProj, setNewProj] = useState({
-    id: "", name: "", client_authority: "National Highways Authority of India (NHAI)", contractor_name: "Larsen & Toubro Limited",
+    id: "", name: "", client_authority: "", contractor_name: "",
     project_type: "road", location_name: "",
     sanctioned_budget_cr: "", planned_start_date: "", planned_end_date: "",
   });
@@ -172,35 +168,84 @@ export function AtlasDashboard({ user, onLogout }: Props) {
 
   // State: UI
   const [dprError, setDprError] = useState<string | null>(null);
+  const [dprsError, setDprsError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   // State: DPR Delete
   const [deletingDpr, setDeletingDpr] = useState<AtlasDprDocument | null>(null); // DPR pending confirm
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  // State: DPR list filter
-  const [dprFilter, setDprFilter] = useState<"all" | "production" | "demo">("all");
+  const dprListAbortRef = useRef<AbortController | null>(null);
+  const baselineAbortRef = useRef<AbortController | null>(null);
+  const findingsAbortRef = useRef<AbortController | null>(null);
 
   // Load projects
   const loadProjects = useCallback(async () => {
     setProjLoading(true);
+    setProjectError(null);
     try {
       const data = await atlasListProjects();
       setProjects(data);
-      if (data.length > 0 && !selectedProj) {
-        setSelectedProj(data[0]);
-      }
-    } catch {
-      // Backend may be starting
+      setSelectedProj((current) => current ? data.find((project) => project.id === current.id) ?? data[0] ?? null : data[0] ?? null);
+    } catch (error: unknown) {
+      setProjectError(error instanceof Error ? error.message : "Unable to load projects");
     } finally {
       setProjLoading(false);
     }
-  }, [selectedProj]);
+  }, []);
 
-  useEffect(() => { loadProjects(); }, [loadProjects]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => void loadProjects(), 0);
+    return () => window.clearTimeout(timer);
+  }, [loadProjects]);
+
+  // Load baseline
+  const loadBaseline = useCallback(async (dprId: string) => {
+    baselineAbortRef.current?.abort();
+    const controller = new AbortController();
+    baselineAbortRef.current = controller;
+    setBaselineLoading(true);
+    setBaseline(null);
+    setBaselineError(null);
+    try {
+      const data = await atlasGetBaseline(dprId, controller.signal);
+      setBaseline(data);
+    } catch (error: unknown) {
+      if (!isAbortError(error)) {
+        const message = error instanceof Error ? error.message : "Unable to load baseline";
+        if (!message.includes("No baseline found")) setBaselineError(message);
+      }
+    } finally {
+      if (baselineAbortRef.current === controller) setBaselineLoading(false);
+    }
+  }, []);
+
+  // Load compliance findings
+  const loadFindings = useCallback(async (dprId: string) => {
+    findingsAbortRef.current?.abort();
+    const controller = new AbortController();
+    findingsAbortRef.current = controller;
+    setFindingsLoading(true);
+    setFindings([]);
+    setFindingsError(null);
+    try {
+      const data = await atlasGetComplianceFindings(dprId, controller.signal);
+      setFindings(data);
+    } catch (error: unknown) {
+      if (!isAbortError(error)) {
+        setFindingsError(error instanceof Error ? error.message : "Unable to load compliance findings");
+      }
+    } finally {
+      if (findingsAbortRef.current === controller) setFindingsLoading(false);
+    }
+  }, []);
 
   // Load DPRs when project selected
   const loadDprs = useCallback(async (projectId: string) => {
+    dprListAbortRef.current?.abort();
+    const controller = new AbortController();
+    dprListAbortRef.current = controller;
     setDprsLoading(true);
     setDprs([]);
     setSelectedDpr(null);
@@ -208,83 +253,71 @@ export function AtlasDashboard({ user, onLogout }: Props) {
     setFindings([]);
     setProcessResult(null);
     setDprError(null);
+    setDprsError(null);
     try {
-      const data = await atlasListDprs(projectId);
+      const data = await atlasListDprs(projectId, controller.signal);
       setDprs(data);
       if (data.length > 0) {
         const first = data[0];
         setSelectedDpr(first);
-        if (first.validation_status === "BASELINE_READY" || first.validation_status === "APPROVED") {
-          loadBaseline(first.id);
-          loadFindings(first.id);
-        }
+        loadBaseline(first.id);
+        loadFindings(first.id);
+      }
+    } catch (error: unknown) {
+      if (!isAbortError(error)) {
+        setDprsError(error instanceof Error ? error.message : "Unable to load DPR documents");
       }
     } finally {
-      setDprsLoading(false);
+      if (dprListAbortRef.current === controller) setDprsLoading(false);
     }
-  }, []);
+  }, [loadBaseline, loadFindings]);
 
   useEffect(() => {
-    if (selectedProj) {
-      loadDprs(selectedProj.id);
-    }
+    if (!selectedProj) return;
+    const timer = window.setTimeout(() => void loadDprs(selectedProj.id), 0);
+    return () => window.clearTimeout(timer);
   }, [selectedProj, loadDprs]);
 
   const selectProject = (p: AtlasProject) => {
+    dprListAbortRef.current?.abort();
+    baselineAbortRef.current?.abort();
+    findingsAbortRef.current?.abort();
     setSelectedProj(p);
+    setSelectedDpr(null);
+    setDprs([]);
+    setBaseline(null);
+    setFindings([]);
+    setProcessResult(null);
+    setApprovalNotes("");
+    setShowApproveConfirm(false);
+    setDeletingDpr(null);
+    setDeletingProject(null);
+    setDprError(null);
+    setBaselineError(null);
+    setFindingsError(null);
+    setActionNotice(null);
     setActiveTab("baseline");
   };
-
-  // Load baseline
-  const loadBaseline = useCallback(async (dprId: string) => {
-    setBaselineLoading(true);
-    setBaseline(null);
-    try {
-      const data = await atlasGetBaseline(dprId);
-      setBaseline(data);
-    } catch {
-      // Not processed yet
-    } finally {
-      setBaselineLoading(false);
-    }
-  }, []);
-
-  // Load compliance findings
-  const loadFindings = useCallback(async (dprId: string) => {
-    setFindingsLoading(true);
-    setFindings([]);
-    try {
-      const data = await atlasGetComplianceFindings(dprId);
-      setFindings(data);
-    } catch {
-      // Ignore
-    } finally {
-      setFindingsLoading(false);
-    }
-  }, []);
 
   const selectDpr = (dpr: AtlasDprDocument) => {
     setSelectedDpr(dpr);
     setProcessResult(null);
     setApprovalNotes("");
     setShowApproveConfirm(false);
-    if (dpr.validation_status === "BASELINE_READY" || dpr.validation_status === "APPROVED") {
-      loadBaseline(dpr.id);
-      loadFindings(dpr.id);
-    } else {
-      setBaseline(null);
-      setFindings([]);
-    }
+    loadBaseline(dpr.id);
+    loadFindings(dpr.id);
   };
 
   // Upload DPR
   const handleUploadDpr = async (file: File) => {
     if (!selectedProj) return;
+    const projectId = selectedProj.id;
     setUploadingDpr(true);
     setDprError(null);
     try {
-      const res = await atlasUploadDpr(selectedProj.id, file);
-      const refreshed = await atlasListDprs(selectedProj.id);
+      const res = await atlasUploadDpr(projectId, file);
+      const refreshed = await atlasListDprs(projectId);
+      if (selectedProj.id !== projectId) return;
       setDprs(refreshed);
       const matched = refreshed.find((d) => d.sha256 === res.sha256) || refreshed[0];
       if (matched) {
@@ -300,20 +333,23 @@ export function AtlasDashboard({ user, onLogout }: Props) {
   // Process DPR
   const handleProcessDpr = async () => {
     if (!selectedDpr || !selectedProj) return;
+    const dprId = selectedDpr.id;
+    const projectId = selectedProj.id;
     setProcessingDpr(true);
     setDprError(null);
     setBaseline(null);
     setFindings([]);
     try {
-      const result = await atlasProcessDpr(selectedDpr.id);
+      const result = await atlasProcessDpr(dprId);
+      if (selectedDpr.id !== dprId) return;
       setProcessResult(result);
+      const refreshed = await atlasListDprs(projectId);
+      if (selectedProj.id !== projectId || selectedDpr.id !== dprId) return;
+      setDprs(refreshed);
+      const updated = refreshed.find((d) => d.id === dprId);
+      if (updated) setSelectedDpr(updated);
       if (result.is_valid) {
-        const refreshed = await atlasListDprs(selectedProj.id);
-        setDprs(refreshed);
-        const updated = refreshed.find((d) => d.id === selectedDpr.id);
-        if (updated) setSelectedDpr(updated);
-        await loadBaseline(selectedDpr.id);
-        await loadFindings(selectedDpr.id);
+        await Promise.all([loadBaseline(dprId), loadFindings(dprId)]);
       }
     } catch (err: unknown) {
       setDprError(err instanceof Error ? err.message : "Processing failed");
@@ -325,15 +361,21 @@ export function AtlasDashboard({ user, onLogout }: Props) {
   // Approve baseline
   const handleApproveBaseline = async () => {
     if (!selectedDpr || !baseline || !selectedProj) return;
+    const dprId = selectedDpr.id;
+    const projectId = selectedProj.id;
     setApprovingBaseline(true);
     try {
-      await atlasApproveBaseline(selectedDpr.id, approvalNotes || undefined);
+      await atlasApproveBaseline(dprId, approvalNotes || undefined);
+      if (selectedDpr.id !== dprId) return;
       setShowApproveConfirm(false);
-      await loadBaseline(selectedDpr.id);
-      const refreshed = await atlasListDprs(selectedProj.id);
+      await loadBaseline(dprId);
+      await loadProjects();
+      const refreshed = await atlasListDprs(projectId);
+      if (selectedProj.id !== projectId || selectedDpr.id !== dprId) return;
       setDprs(refreshed);
-      const updated = refreshed.find((d) => d.id === selectedDpr.id);
+      const updated = refreshed.find((d) => d.id === dprId);
       if (updated) setSelectedDpr(updated);
+      setActionNotice("Authoritative baseline approved and persisted.");
     } catch (err: unknown) {
       setDprError(err instanceof Error ? err.message : "Approval failed");
     } finally {
@@ -344,15 +386,16 @@ export function AtlasDashboard({ user, onLogout }: Props) {
   // Delete DPR (with confirmation dialog)
   const handleDeleteDpr = async () => {
     if (!deletingDpr || !selectedProj) return;
+    const targetDpr = deletingDpr;
+    const projectId = selectedProj.id;
     setDeleteLoading(true);
     setDeleteError(null);
     try {
-      await atlasDeleteDpr(deletingDpr.id);
-      // Remove from local DPR list
-      const refreshed = await atlasListDprs(selectedProj.id);
+      await atlasDeleteDpr(targetDpr.id);
+      const refreshed = await atlasListDprs(projectId);
+      if (selectedProj.id !== projectId) return;
       setDprs(refreshed);
-      // If the deleted DPR was selected, clear or re-select
-      if (selectedDpr?.id === deletingDpr.id) {
+      if (selectedDpr?.id === targetDpr.id) {
         if (refreshed.length > 0) {
           selectDpr(refreshed[0]);
         } else {
@@ -363,6 +406,7 @@ export function AtlasDashboard({ user, onLogout }: Props) {
         }
       }
       setDeletingDpr(null);
+      setActionNotice(`Deleted DPR ${targetDpr.file_name}.`);
     } catch (err: unknown) {
       setDeleteError(err instanceof Error ? err.message : "Delete failed");
     } finally {
@@ -370,22 +414,53 @@ export function AtlasDashboard({ user, onLogout }: Props) {
     }
   };
 
+  const handleDeleteProject = async () => {
+    if (!deletingProject) return;
+    const target = deletingProject;
+    setProjectDeleteLoading(true);
+    setProjectDeleteError(null);
+    try {
+      await atlasDeleteProject(target.id);
+      baselineAbortRef.current?.abort();
+      findingsAbortRef.current?.abort();
+      dprListAbortRef.current?.abort();
+      setDeletingProject(null);
+      setSelectedProj(null);
+      setSelectedDpr(null);
+      setDprs([]);
+      setBaseline(null);
+      setFindings([]);
+      setProcessResult(null);
+      const refreshed = await atlasListProjects();
+      setProjects(refreshed);
+      setSelectedProj(refreshed[0] ?? null);
+      setActionNotice(`Deleted project ${target.name}.`);
+    } catch (error: unknown) {
+      setProjectDeleteError(error instanceof Error ? error.message : "Project deletion failed");
+    } finally {
+      setProjectDeleteLoading(false);
+    }
+  };
+
   // Load audit logs
   const loadAuditLogs = useCallback(async () => {
     setAuditLoading(true);
+    setAuditError(null);
     try {
       const logs = await atlasGetAuditLogs(50);
       setAuditLogs(logs);
-    } catch {
-      setAuditLogs([]);
+    } catch (error: unknown) {
+      setAuditError(error instanceof Error ? error.message : "Unable to load audit events");
     } finally {
       setAuditLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    if (activeTab === "audit" && isAuthority) loadAuditLogs();
-  }, [activeTab, isAuthority, loadAuditLogs]);
+    if (activeTab !== "audit" || !isAuthority) return;
+    const timer = window.setTimeout(() => void loadAuditLogs(), 0);
+    return () => window.clearTimeout(timer);
+  }, [activeTab, isAuthority, loadAuditLogs, selectedProj?.id, selectedDpr?.id]);
 
   // Create project
   const handleCreateProject = async (e: React.FormEvent) => {
@@ -406,7 +481,7 @@ export function AtlasDashboard({ user, onLogout }: Props) {
       });
       setShowCreateProj(false);
       setNewProj({
-        id:"", name:"", client_authority:"National Highways Authority of India (NHAI)", contractor_name:"Larsen & Toubro Limited",
+        id:"", name:"", client_authority:"", contractor_name:"",
         project_type:"road", location_name:"", sanctioned_budget_cr:"", planned_start_date:"", planned_end_date:""
       });
       await loadProjects();
@@ -417,14 +492,6 @@ export function AtlasDashboard({ user, onLogout }: Props) {
       setCreateProjLoading(false);
     }
   };
-
-  // Compliance metrics
-  const passCount               = findings.filter((f) => f.status === "PASS" || f.status === "PRESENT").length;
-  const failCount               = findings.filter((f) => f.status === "FAIL").length;
-  const warnCount               = findings.filter((f) => f.status === "WARNING" || f.status === "EXPIRED").length;
-  const insufficientCount       = findings.filter((f) =>
-    f.status === "INSUFFICIENT_EVIDENCE" || f.status === "MISSING" || f.status === "NOT_CHECKED"
-  ).length;
 
   const roleMeta = ROLE_BADGE[user.role] || ROLE_BADGE.INSPECTOR;
 
@@ -505,6 +572,11 @@ export function AtlasDashboard({ user, onLogout }: Props) {
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
               <span className="text-xs">Loading projects…</span>
             </div>
+          ) : projectError ? (
+            <div className="px-5 py-8 text-center">
+              <p className="text-xs text-red-400">{projectError}</p>
+              <button onClick={loadProjects} className="mt-2 text-xs text-[color:var(--primary)] hover:underline">Retry</button>
+            </div>
           ) : projects.length === 0 ? (
             <div className="px-5 py-8 text-center">
               <p className="text-xs text-[color:var(--muted)]">No projects found.</p>
@@ -563,7 +635,7 @@ export function AtlasDashboard({ user, onLogout }: Props) {
             }`}
           >
             <ClipboardList className="w-3.5 h-3.5" />
-            Compliance Corpus (62)
+            Compliance Corpus ({findings.length})
           </button>
 
           {isAuthority && (
@@ -619,8 +691,20 @@ export function AtlasDashboard({ user, onLogout }: Props) {
                   <span className={`px-2 py-0.5 rounded-md border text-[10px] font-bold uppercase ${roleMeta.bg} ${roleMeta.text} ${roleMeta.border}`}>
                     {user.role} MODE
                   </span>
+                  {isAuthority && (
+                    <button
+                      onClick={() => { setProjectDeleteError(null); setDeletingProject(selectedProj); }}
+                      className="ml-2 flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-red-500/30 text-red-400 hover:bg-red-500/10 text-[10px] font-bold uppercase"
+                    >
+                      <Trash2 className="w-3 h-3" /> Delete Project
+                    </button>
+                  )}
                 </div>
               </div>
+
+              {actionNotice && (
+                <p className="mt-3 text-[11px] text-green-400">{actionNotice}</p>
+              )}
 
               {/* Lifecycle progression bar */}
               <div className="mt-4 pt-3 border-t border-[color:var(--border)]/60">
@@ -635,7 +719,7 @@ export function AtlasDashboard({ user, onLogout }: Props) {
                   <span className="text-[color:var(--muted)]">→</span>
                   <LifecycleStep label="5. Authority Review" active={lifecycleStage >= 4} current={lifecycleStage === 4 && !baseline?.is_approved} />
                   <span className="text-[color:var(--muted)]">→</span>
-                  <LifecycleStep label="6. Execution Ready" active={lifecycleStage === 6} current={lifecycleStage === 6} isFinal />
+                  <LifecycleStep label="6. Execution Ready" active={lifecycleStage === 6} current={lifecycleStage === 6} />
                 </div>
               </div>
             </header>
@@ -683,30 +767,16 @@ export function AtlasDashboard({ user, onLogout }: Props) {
                   </div>
                 )}
 
-                {/* Filter tabs */}
-                {dprs.length > 0 && (
-                  <div className="px-3 py-2 border-b border-[color:var(--border)] flex gap-1">
-                    {(["all", "production", "demo"] as const).map((f) => (
-                      <button
-                        key={f}
-                        onClick={() => setDprFilter(f)}
-                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wide transition-colors ${
-                          dprFilter === f
-                            ? "bg-[color:var(--primary)]/15 text-[color:var(--primary)] border border-[color:var(--primary)]/30"
-                            : "text-[color:var(--muted)] hover:text-[color:var(--foreground)] border border-transparent"
-                        }`}
-                      >
-                        {f === "all" ? "All" : f === "production" ? "Production" : "Test / Demo"}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
                 {/* DPR List */}
                 <div className="flex-1 overflow-y-auto scroll-thin">
                   {dprsLoading ? (
                     <div className="p-5 flex items-center gap-2 text-[color:var(--muted)]">
                       <Loader2 className="w-3.5 h-3.5 animate-spin" /><span className="text-xs">Loading documents…</span>
+                    </div>
+                  ) : dprsError ? (
+                    <div className="p-5 text-center">
+                      <p className="text-xs text-red-400">{dprsError}</p>
+                      <button onClick={() => selectedProj && loadDprs(selectedProj.id)} className="mt-2 text-xs text-[color:var(--primary)] hover:underline">Retry</button>
                     </div>
                   ) : dprs.length === 0 ? (
                     <div className="p-5 text-center">
@@ -714,29 +784,12 @@ export function AtlasDashboard({ user, onLogout }: Props) {
                       <p className="text-xs font-semibold text-[color:var(--muted)]">No DPRs uploaded</p>
                       <p className="text-[10px] text-[color:var(--muted)] mt-1">Upload a DPR PDF to begin baseline extraction and compliance evaluation.</p>
                     </div>
-                  ) : (() => {
-                    const filtered = dprs.filter((d) => {
-                      if (dprFilter === "production") return !isDemoFile(d.file_name);
-                      if (dprFilter === "demo") return isDemoFile(d.file_name);
-                      return true;
-                    });
-                    if (filtered.length === 0) {
-                      return (
-                        <div className="p-5 text-center text-[color:var(--muted)]">
-                          <p className="text-xs">No documents match this filter.</p>
-                        </div>
-                      );
-                    }
-                    return filtered.map((dpr) => {
-                      const isDemo = isDemoFile(dpr.file_name);
-                      return (
+                  ) : dprs.map((dpr) => (
                         <div
                           key={dpr.id}
                           className={`relative group border-b border-[color:var(--border)] transition-colors ${
                             selectedDpr?.id === dpr.id
                               ? "bg-[color:var(--primary)]/10 border-l-2 border-l-[color:var(--primary)]"
-                              : isDemo
-                              ? "opacity-60 hover:opacity-80 hover:bg-[color:var(--surface-2)]"
                               : "hover:bg-[color:var(--surface-2)]"
                           }`}
                         >
@@ -745,14 +798,9 @@ export function AtlasDashboard({ user, onLogout }: Props) {
                             className="w-full text-left px-4 py-3 pr-10"
                           >
                             <div className="flex items-start gap-1.5 flex-wrap">
-                              <p className={`text-xs font-semibold truncate max-w-[160px] ${isDemo ? "text-[color:var(--muted)]" : "text-[color:var(--foreground)]"}`}>
+                              <p className="text-xs font-semibold truncate max-w-[160px] text-[color:var(--foreground)]">
                                 {dpr.file_name}
                               </p>
-                              {isDemo && (
-                                <span className="shrink-0 px-1.5 py-0.5 rounded border text-[8px] font-bold uppercase bg-[color:var(--surface-2)] text-[color:var(--muted)] border-[color:var(--border)]">
-                                  Test
-                                </span>
-                              )}
                             </div>
                             <div className="flex items-center gap-2 mt-1.5 flex-wrap">
                               <span className={`px-1.5 py-0.5 rounded border text-[9px] font-bold ${STATUS_STYLE[dpr.validation_status] || STATUS_STYLE.UPLOADED}`}>
@@ -779,9 +827,7 @@ export function AtlasDashboard({ user, onLogout }: Props) {
                             </button>
                           )}
                         </div>
-                      );
-                    });
-                  })()}
+                  ))}
                 </div>
               </div>
 
@@ -836,11 +882,11 @@ export function AtlasDashboard({ user, onLogout }: Props) {
                         {/* Document stats chips if available */}
                         {baseline?.validation_details && Object.keys(baseline.validation_details).length > 0 && (
                           <div className="grid grid-cols-2 md:grid-cols-5 gap-2 pt-2 border-t border-[color:var(--border)]">
-                            <StatPill label="Total Pages" value={String(baseline.validation_details.total_pages || selectedDpr.page_count || "—")} />
-                            <StatPill label="Text Pages" value={String(baseline.validation_details.text_pages || "—")} />
-                            <StatPill label="OCR Fallback" value={String(baseline.validation_details.ocr_pages || "0")} />
-                            <StatPill label="Table Pages" value={String(baseline.validation_details.table_pages || "—")} />
-                            <StatPill label="Failed Pages" value={String(baseline.validation_details.pages_failed || "0")} />
+                            <StatPill label="Total Pages" value={String(baseline.validation_details.total_pages ?? selectedDpr.page_count ?? "—")} />
+                            <StatPill label="Text Pages" value={String(baseline.validation_details.text_pages ?? "—")} />
+                            <StatPill label="OCR Fallback" value={String(baseline.validation_details.ocr_pages ?? "—")} />
+                            <StatPill label="Table Pages" value={String(baseline.validation_details.table_pages ?? "—")} />
+                            <StatPill label="Failed Pages" value={String(baseline.validation_details.pages_failed ?? "—")} />
                           </div>
                         )}
                       </div>
@@ -870,6 +916,11 @@ export function AtlasDashboard({ user, onLogout }: Props) {
                           <div className="p-8 text-center text-[color:var(--muted)] flex items-center justify-center gap-2">
                             <Loader2 className="w-4 h-4 animate-spin" /> Loading Authoritative Baseline…
                           </div>
+                        ) : baselineError ? (
+                          <div className="rounded-2xl border border-red-500/20 p-8 text-center bg-[color:var(--surface)]">
+                            <p className="text-xs text-red-400">{baselineError}</p>
+                            <button onClick={() => loadBaseline(selectedDpr.id)} className="mt-3 text-xs text-[color:var(--primary)] hover:underline">Retry baseline</button>
+                          </div>
                         ) : !baseline ? (
                           <div className="rounded-2xl border border-[color:var(--border)] p-8 text-center bg-[color:var(--surface)]">
                             <p className="text-xs text-[color:var(--muted)]">DPR has not been processed yet.</p>
@@ -885,12 +936,11 @@ export function AtlasDashboard({ user, onLogout }: Props) {
                           </div>
                         ) : (
                           <AuthoritativeBaselineView
+                            key={selectedDpr.id}
                             baseline={baseline}
+                            findings={findings}
                             isAuthority={isAuthority}
                             isContractor={isContractor}
-                            isInspector={isInspector}
-                            approvalNotes={approvalNotes}
-                            onNotesChange={setApprovalNotes}
                             onApproveClick={() => setShowApproveConfirm(true)}
                             approving={approvingBaseline}
                           />
@@ -901,19 +951,18 @@ export function AtlasDashboard({ user, onLogout }: Props) {
                     {/* ── Compliance Findings Tab ── */}
                     {activeTab === "compliance" && (
                       <ComplianceCorpusView
+                        key={selectedDpr.id}
                         findings={findings}
                         loading={findingsLoading}
                         accounting={baseline?.compliance_accounting}
-                        passCount={passCount}
-                        failCount={failCount}
-                        warnCount={warnCount}
-                        insufficientCount={insufficientCount}
+                        error={findingsError}
+                        onRetry={() => loadFindings(selectedDpr.id)}
                       />
                     )}
 
                     {/* ── Audit Logs Tab (Authority Only) ── */}
                     {activeTab === "audit" && isAuthority && (
-                      <AuditLogView logs={auditLogs} loading={auditLoading} onRefresh={loadAuditLogs} />
+                      <AuditLogView logs={auditLogs} loading={auditLoading} error={auditError} onRefresh={loadAuditLogs} />
                     )}
                   </>
                 )}
@@ -943,7 +992,7 @@ export function AtlasDashboard({ user, onLogout }: Props) {
                 <p><span className="text-[color:var(--muted)]">Project:</span> {baseline.project_name}</p>
                 <p><span className="text-[color:var(--muted)]">Sanctioned Budget:</span> ₹{baseline.sanctioned_budget_cr} Cr</p>
                 <p><span className="text-[color:var(--muted)]">Milestones Extracted:</span> {baseline.milestones.length}</p>
-                <p><span className="text-[color:var(--muted)]">BOQ Status:</span> {baseline.boq_completeness || "PARTIAL"}</p>
+                <p><span className="text-[color:var(--muted)]">BOQ Status:</span> {baseline.boq_completeness || "Not classified"}</p>
               </div>
 
               <div className="space-y-1.5">
@@ -954,7 +1003,7 @@ export function AtlasDashboard({ user, onLogout }: Props) {
                   rows={2}
                   value={approvalNotes}
                   onChange={(e) => setApprovalNotes(e.target.value)}
-                  placeholder="e.g., DPR verified against IRC guidelines. Technical sanction granted."
+                  placeholder="Record the basis and conditions of this approval."
                   className="w-full text-xs px-3 py-2 bg-[color:var(--surface-2)] border border-[color:var(--border)] rounded-xl focus:outline-none focus:border-[color:var(--primary)] resize-none"
                 />
               </div>
@@ -994,15 +1043,15 @@ export function AtlasDashboard({ user, onLogout }: Props) {
             </div>
             <form onSubmit={handleCreateProject} className="p-6 space-y-4 max-h-[80vh] overflow-y-auto scroll-thin">
               <div className="grid grid-cols-2 gap-3">
-                <Field label="Project ID *" placeholder="e.g. PRJ-NH48" value={newProj.id} onChange={(v) => setNewProj({ ...newProj, id: v })} required />
+                <Field label="Project ID *" placeholder="Project identifier" value={newProj.id} onChange={(v) => setNewProj({ ...newProj, id: v })} required />
                 <Field label="Project Type" value={newProj.project_type} onChange={(v) => setNewProj({ ...newProj, project_type: v })} isSelect options={["road","bridge","building","drainage","railway"]} />
               </div>
-              <Field label="Project Name *" placeholder="e.g. NH-48 Four-Laning Segment" value={newProj.name} onChange={(v) => setNewProj({ ...newProj, name: v })} required />
-              <Field label="Client Authority *" placeholder="NHAI / MoRTH" value={newProj.client_authority} onChange={(v) => setNewProj({ ...newProj, client_authority: v })} required />
-              <Field label="Contractor Name" placeholder="Larsen & Toubro Limited" value={newProj.contractor_name} onChange={(v) => setNewProj({ ...newProj, contractor_name: v })} />
-              <Field label="Corridor / Location" placeholder="Delhi–Mumbai Expressway" value={newProj.location_name} onChange={(v) => setNewProj({ ...newProj, location_name: v })} />
+              <Field label="Project Name *" placeholder="Project name" value={newProj.name} onChange={(v) => setNewProj({ ...newProj, name: v })} required />
+              <Field label="Client Authority *" placeholder="Client authority" value={newProj.client_authority} onChange={(v) => setNewProj({ ...newProj, client_authority: v })} required />
+              <Field label="Contractor Name" placeholder="Contractor name" value={newProj.contractor_name} onChange={(v) => setNewProj({ ...newProj, contractor_name: v })} />
+              <Field label="Corridor / Location" placeholder="Project location" value={newProj.location_name} onChange={(v) => setNewProj({ ...newProj, location_name: v })} />
               <div className="grid grid-cols-3 gap-3">
-                <Field label="Budget (₹ Cr)" type="number" placeholder="450" value={newProj.sanctioned_budget_cr} onChange={(v) => setNewProj({ ...newProj, sanctioned_budget_cr: v })} />
+                <Field label="Budget (₹ Cr)" type="number" value={newProj.sanctioned_budget_cr} onChange={(v) => setNewProj({ ...newProj, sanctioned_budget_cr: v })} />
                 <Field label="Start Date" type="date" value={newProj.planned_start_date} onChange={(v) => setNewProj({ ...newProj, planned_start_date: v })} />
                 <Field label="End Date" type="date" value={newProj.planned_end_date} onChange={(v) => setNewProj({ ...newProj, planned_end_date: v })} />
               </div>
@@ -1026,6 +1075,41 @@ export function AtlasDashboard({ user, onLogout }: Props) {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ── Project Delete Confirmation Modal ─────────────────────────────────── */}
+      {deletingProject && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="bg-[color:var(--surface)] border border-red-500/30 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden">
+            <div className="bg-red-500/10 px-6 py-4 border-b border-red-500/20 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <Trash2 className="w-4 h-4 text-red-400" />
+                <h3 className="font-bold text-sm text-red-400">Permanently Delete Project</h3>
+              </div>
+              <button onClick={() => { setDeletingProject(null); setProjectDeleteError(null); }} disabled={projectDeleteLoading}>
+                <X className="w-4 h-4 text-[color:var(--muted)]" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4 text-xs">
+              <div className="rounded-xl border border-[color:var(--border)] bg-[color:var(--surface-2)] p-3">
+                <p className="font-bold">{deletingProject.name}</p>
+                <p className="font-mono text-[10px] text-[color:var(--muted)] mt-1">{deletingProject.id}</p>
+              </div>
+              <p className="text-red-300">
+                This will permanently delete the project and its associated DPRs, baselines, findings and audit-linked project records.
+              </p>
+              <p className="text-[color:var(--muted)]">This action is executed against the backend and cannot be undone.</p>
+              {projectDeleteError && <p className="p-2.5 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400">{projectDeleteError}</p>}
+              <div className="flex gap-3 pt-2 border-t border-[color:var(--border)]">
+                <button onClick={() => { setDeletingProject(null); setProjectDeleteError(null); }} disabled={projectDeleteLoading} className="flex-1 px-4 py-2.5 border border-[color:var(--border)] rounded-xl font-semibold text-[color:var(--muted)] disabled:opacity-60">Cancel</button>
+                <button onClick={handleDeleteProject} disabled={projectDeleteLoading} className="flex-1 px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-xl font-bold flex items-center justify-center gap-2 disabled:opacity-60">
+                  {projectDeleteLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+                  Confirm Permanent Delete
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -1095,43 +1179,44 @@ export function AtlasDashboard({ user, onLogout }: Props) {
         </div>
       )}
     </div>
-
   );
 }
 
 // ── Authoritative Baseline Sub-View ───────────────────────────────────────────
 
 function AuthoritativeBaselineView({
-  baseline, isAuthority, isContractor, isInspector, approvalNotes, onNotesChange, onApproveClick, approving,
+  baseline, findings, isAuthority, isContractor, onApproveClick, approving,
 }: {
   baseline: AtlasBaseline;
+  findings?: AtlasComplianceFinding[];
   isAuthority: boolean;
   isContractor: boolean;
-  isInspector: boolean;
-  approvalNotes: string;
-  onNotesChange: (v: string) => void;
   onApproveClick: () => void;
   approving: boolean;
 }) {
   const [expandBoq, setExpandBoq] = useState(false);
   const [expandProvenance, setExpandProvenance] = useState(false);
 
-  // Milestone weightage sum check
-  const totalWeightage = useMemo(() => {
-    return baseline.milestones.reduce((sum, m) => sum + (Number(m.physical_weightage_pct) || 0), 0);
-  }, [baseline.milestones]);
+  // Clearance identity is supplied explicitly by the backend.
+  const statutoryClearances = useMemo(() => {
+    const clearanceFindings = (findings || []).filter((finding) => finding.finding_type === "statutory_clearance");
 
-  const isWeightageReconciled = Math.abs(totalWeightage - 100) < 0.01;
+    return clearanceFindings.map((f) => ({
+      id: f.rule_id,
+      name: f.display_name || f.rule_id,
+      code: f.clearance_code,
+      status: f.status,
+      page: f.page_number || null,
+      snippet: f.evidence_text || f.reason || "",
+      remedy: f.remedy_hint,
+      source: f.source_document,
+    }));
+  }, [findings]);
 
-  const clearances = useMemo(() => {
-    const specs = baseline.technical_specifications || {};
-    return [
-      { name: "Environmental Clearance (EIA)", status: String(specs.eia_clearance || specs.environmental_clearance || "Obtained (MoEF&CC)"), page: 12 },
-      { name: "Forest Clearance (Stage I/II)", status: String(specs.forest_clearance || "Stage-I In-Principle Approval"), page: 14 },
-      { name: "Land Acquisition Status", status: String(specs.land_acquisition || "90% 3D Notification Completed"), page: 8 },
-      { name: "Local Authority / Utility NOC", status: String(specs.utility_clearance || specs.noc_status || "Transco/Gas NOC Secured"), page: 19 },
-    ];
-  }, [baseline.technical_specifications]);
+  const riskScore = baseline.deterministic_checks.risk_score;
+  const consistencyChecks = Array.isArray(baseline.deterministic_checks.checks)
+    ? baseline.deterministic_checks.checks as Array<{ check_name?: string; status?: string; reason?: string; actual?: unknown }>
+    : [];
 
   return (
     <div className="space-y-6">
@@ -1148,24 +1233,34 @@ function AuthoritativeBaselineView({
                 <div className="flex items-center gap-2">
                   <h2 className="text-base font-bold text-green-400 tracking-tight">EXECUTION READY</h2>
                   <span className="px-2 py-0.5 rounded bg-green-500/20 text-green-300 text-[10px] font-bold uppercase font-mono">
-                    AUTHORITATIVE BASELINE LOCKED
+                    Locked Baseline v{baseline.version_number}
                   </span>
                 </div>
                 <p className="text-xs text-[color:var(--muted)] mt-1">
-                  Baseline Version <span className="font-semibold text-[color:var(--foreground)]">v{baseline.version_number}</span> · Approved by <span className="font-semibold text-[color:var(--foreground)]">{baseline.approved_by || "Project Authority"}</span>
-                  {baseline.approved_at && ` on ${new Date(baseline.approved_at).toLocaleString()}`}
+                  Approved by {baseline.approved_by || "Not provided"}
+                  {baseline.approved_at ? ` on ${new Date(baseline.approved_at).toLocaleString()}` : ""}.
                 </p>
               </div>
             </div>
-            <span className="px-3 py-1 rounded-lg border border-green-500/30 bg-green-500/10 text-green-400 text-xs font-bold flex items-center gap-1.5">
-              <Lock className="w-3.5 h-3.5" /> Immutable Baseline Record
-            </span>
+
+            <div className="flex items-center gap-2">
+              <span className="flex items-center gap-1.5 text-xs text-green-400 font-semibold px-3 py-1.5 bg-green-500/10 rounded-xl border border-green-500/20">
+                <Lock className="w-3.5 h-3.5" /> Immutable
+              </span>
+            </div>
           </div>
 
           {baseline.approval_notes && (
-            <div className="mt-4 pt-3 border-t border-green-500/20 text-[11px] text-[color:var(--muted)]">
-              <span className="font-semibold text-green-400">Authority Sanction Note: </span>
-              {baseline.approval_notes}
+            <div className="mt-4 pt-4 border-t border-green-500/20 text-xs">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-green-400/80">Authority Sanction Order Notes</p>
+              <p className="text-[color:var(--foreground)] mt-1 font-mono text-[11px] bg-black/20 p-2.5 rounded-lg border border-green-500/10">
+                {baseline.approval_notes}
+              </p>
+              {baseline.approved_at && (
+                <p className="text-[10px] text-[color:var(--muted)] mt-1.5">
+                  Sanction Timestamp: {new Date(baseline.approved_at).toLocaleString()}
+                </p>
+              )}
             </div>
           )}
         </div>
@@ -1183,7 +1278,6 @@ function AuthoritativeBaselineView({
             </div>
           </div>
 
-          {/* Authority Approval Trigger */}
           {isAuthority && (
             <button
               onClick={onApproveClick}
@@ -1202,6 +1296,75 @@ function AuthoritativeBaselineView({
         </div>
       )}
 
+      {/* ── Algorithmic Risk Score & Recommendation Card ── */}
+      {riskScore && (
+        <div className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6 shadow-sm">
+          <div className="flex items-start justify-between gap-4 flex-wrap mb-4">
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="text-xs font-bold uppercase tracking-widest text-[color:var(--muted)] flex items-center gap-2">
+                  <Activity className="w-3.5 h-3.5 text-[color:var(--primary)]" />
+                  DPR Algorithmic Risk Assessment
+                </h3>
+                <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${
+                  riskScore.risk_level === "LOW"
+                    ? "bg-green-500/10 text-green-400 border-green-500/20"
+                    : riskScore.risk_level === "MODERATE"
+                    ? "bg-amber-500/10 text-amber-400 border-amber-500/20"
+                    : "bg-red-500/10 text-red-400 border-red-500/20"
+                }`}>
+                  {riskScore.risk_level} RISK
+                </span>
+              </div>
+              <p className="text-xs text-[color:var(--foreground)] font-semibold mt-1">
+                Recommendation: <span className="text-[color:var(--primary)] font-mono">{riskScore.recommendation}</span>
+                <span className="text-[color:var(--muted)] font-normal ml-2">({riskScore.recommendation_label})</span>
+              </p>
+            </div>
+
+            <div className="text-right">
+              <span className="text-2xl font-bold font-mono text-[color:var(--foreground)]">
+                {riskScore.total_risk_score}
+              </span>
+              <span className="text-xs text-[color:var(--muted)]"> Risk Score</span>
+              <p className="text-[10px] text-[color:var(--muted)] mt-0.5">Compliance: {riskScore.compliance_pct}%</p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-3 border-t border-[color:var(--border)]">
+            <div className="p-3 bg-[color:var(--surface-2)] rounded-xl border border-[color:var(--border)]">
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-[10px] uppercase font-bold text-[color:var(--muted)]">Cost Integrity</span>
+                <span className="font-mono font-bold">{riskScore.breakdown?.cost_integrity_risk ? `${riskScore.breakdown.cost_integrity_risk.score} / ${riskScore.breakdown.cost_integrity_risk.max} pts` : "Not available"}</span>
+              </div>
+              <p className="text-[10px] text-[color:var(--muted)] truncate">
+                {riskScore.breakdown?.cost_integrity_risk?.notes?.join("; ") || "No explanatory notes returned."}
+              </p>
+            </div>
+
+            <div className="p-3 bg-[color:var(--surface-2)] rounded-xl border border-[color:var(--border)]">
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-[10px] uppercase font-bold text-[color:var(--muted)]">Technical Standards</span>
+                <span className="font-mono font-bold">{riskScore.breakdown?.technical_completeness_risk ? `${riskScore.breakdown.technical_completeness_risk.score} / ${riskScore.breakdown.technical_completeness_risk.max} pts` : "Not available"}</span>
+              </div>
+              <p className="text-[10px] text-[color:var(--muted)]">
+                {riskScore.breakdown?.technical_completeness_risk ? `${riskScore.breakdown.technical_completeness_risk.fails ?? "Not available"} Breaches · ${riskScore.breakdown.technical_completeness_risk.warnings ?? "Not available"} Warnings` : "Not available"}
+              </p>
+            </div>
+
+            <div className="p-3 bg-[color:var(--surface-2)] rounded-xl border border-[color:var(--border)]">
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-[10px] uppercase font-bold text-[color:var(--muted)]">Statutory Clearances</span>
+                <span className="font-mono font-bold">{riskScore.breakdown?.clearance_completeness_risk ? `${riskScore.breakdown.clearance_completeness_risk.score} / ${riskScore.breakdown.clearance_completeness_risk.max} pts` : "Not available"}</span>
+              </div>
+              <p className="text-[10px] text-[color:var(--muted)]">
+                {riskScore.breakdown?.clearance_completeness_risk ? `${riskScore.breakdown.clearance_completeness_risk.missing ?? "Not available"} Missing Documentation` : "Not available"}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ── Core Project Facts Grid ── */}
       <div className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6 shadow-sm">
         <div className="flex items-center justify-between mb-4">
@@ -1213,14 +1376,14 @@ function AuthoritativeBaselineView({
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <InfoCell label="Project Name" value={baseline.project_name || "—"} />
-          <InfoCell label="Client Authority" value={baseline.authority || "—"} />
-          <InfoCell label="EPC Contractor" value={baseline.contractor_name || "—"} />
-          <InfoCell label="Sanctioned Budget" value={baseline.sanctioned_budget_cr ? `₹${baseline.sanctioned_budget_cr} Cr` : "—"} highlight />
-          <InfoCell label="Duration" value={baseline.duration_months ? `${baseline.duration_months} Months` : "—"} />
-          <InfoCell label="Start Date" value={baseline.start_date || "—"} />
-          <InfoCell label="End Date" value={baseline.end_date || "—"} />
-          <InfoCell label="BOQ Classification" value={baseline.boq_completeness || "PARTIAL"} highlight={baseline.boq_completeness === "COMPLETE"} />
+          <InfoCell label="Project Name" value={baseline.project_name || "Not extracted"} />
+          <InfoCell label="Client Authority" value={baseline.authority || "Not extracted"} />
+          <InfoCell label="EPC Contractor" value={baseline.contractor_name || "Not extracted"} />
+          <InfoCell label="Sanctioned Budget" value={baseline.sanctioned_budget_cr != null ? `₹${baseline.sanctioned_budget_cr} Cr` : "Not extracted"} highlight />
+          <InfoCell label="Duration" value={baseline.duration_months != null ? `${baseline.duration_months} Months` : "Not extracted"} />
+          <InfoCell label="Start Date" value={baseline.start_date || "Not extracted"} />
+          <InfoCell label="End Date" value={baseline.end_date || "Not extracted"} />
+          <InfoCell label="BOQ Classification" value={baseline.boq_completeness || "Not classified"} highlight={baseline.boq_completeness === "COMPLETE"} />
         </div>
       </div>
 
@@ -1234,157 +1397,122 @@ function AuthoritativeBaselineView({
           <span className="text-[10px] text-[color:var(--muted)]">Cross-sectional Mathematical Verification</span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {/* Milestone Weightage check */}
-          <div className={`p-3.5 rounded-xl border ${
-            isWeightageReconciled ? "bg-green-500/5 border-green-500/20" : "bg-amber-500/5 border-amber-500/20"
-          }`}>
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold uppercase text-[color:var(--muted)]">Milestone Weightage</span>
-              <span className={`text-[10px] font-bold ${isWeightageReconciled ? "text-green-400" : "text-amber-400"}`}>
-                {isWeightageReconciled ? "RECONCILED (100%)" : `${totalWeightage.toFixed(1)}%`}
-              </span>
-            </div>
-            <p className="text-xs font-semibold mt-1">Sum = {totalWeightage.toFixed(1)}% of Physical Scope</p>
+        {consistencyChecks.length === 0 ? (
+          <p className="text-xs text-[color:var(--muted)]">No deterministic consistency checks were returned.</p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {consistencyChecks.map((check, index) => (
+              <div key={`${check.check_name || "check"}-${index}`} className="p-3.5 rounded-xl border bg-[color:var(--surface-2)] border-[color:var(--border)]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold uppercase text-[color:var(--muted)]">{check.check_name || "Unnamed check"}</span>
+                  <span className="text-[10px] font-bold font-mono">{check.status || "NOT_CHECKED"}</span>
+                </div>
+                <p className="text-xs mt-1">{check.reason || "No reason returned."}</p>
+              </div>
+            ))}
           </div>
-
-          {/* Budget Reconciliation */}
-          <div className="p-3.5 rounded-xl border bg-green-500/5 border-green-500/20">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold uppercase text-[color:var(--muted)]">Budget Sanction</span>
-              <span className="text-[10px] font-bold text-green-400">VERIFIED</span>
-            </div>
-            <p className="text-xs font-semibold mt-1">₹{baseline.sanctioned_budget_cr || 0} Cr authoritatively reconciled</p>
-          </div>
-
-          {/* BOQ Arithmetic Check */}
-          <div className="p-3.5 rounded-xl border bg-blue-500/5 border-blue-500/20">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold uppercase text-[color:var(--muted)]">BOQ Status</span>
-              <span className="text-[10px] font-bold text-blue-400">{baseline.boq_completeness || "PARTIAL"}</span>
-            </div>
-            <p className="text-xs font-semibold mt-1">{baseline.boq_items.length} line items extracted</p>
-          </div>
-        </div>
+        )}
       </div>
 
-      {/* ── Milestones Table ── */}
-      <div className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] shadow-sm overflow-hidden">
-        <div className="px-5 py-3 border-b border-[color:var(--border)] bg-[color:var(--surface-2)]/60 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <ClipboardList className="w-4 h-4 text-[color:var(--primary)]" />
-            <span className="text-xs font-bold uppercase tracking-wider">
-              Authoritative Milestone Schedule ({baseline.milestones.length})
-            </span>
-          </div>
-          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-            isWeightageReconciled ? "bg-green-500/10 text-green-400 border border-green-500/20" : "bg-amber-500/10 text-amber-400"
-          }`}>
-            Total Weightage: {totalWeightage.toFixed(1)}% {isWeightageReconciled ? "✓" : "⚠"}
-          </span>
-        </div>
+      {/* ── Milestones Timeline ── */}
+      <div className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6 shadow-sm space-y-4">
+        <h3 className="text-xs font-bold uppercase tracking-widest text-[color:var(--muted)] flex items-center gap-2">
+          <Clock className="w-3.5 h-3.5 text-[color:var(--primary)]" />
+          Project Milestones & Physical Progress Schedule
+        </h3>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-[color:var(--border)] bg-[color:var(--surface-2)]/40 text-[10px] uppercase font-bold text-[color:var(--muted)]">
-              <tr>
-                <th className="py-2.5 px-4 w-12 text-center">#</th>
-                <th className="py-2.5 px-4">Milestone</th>
-                <th className="py-2.5 px-4">Description</th>
-                <th className="py-2.5 px-4 text-right">Weightage (%)</th>
-                <th className="py-2.5 px-4 text-right">Financial (₹ Cr)</th>
-                <th className="py-2.5 px-4 text-center">Source Page</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[color:var(--border)]">
-              {baseline.milestones.map((m) => (
-                <tr key={m.sequence} className="hover:bg-[color:var(--surface-2)]/40 transition-colors">
-                  <td className="py-3 px-4 font-mono font-bold text-center text-[color:var(--primary)]">{m.sequence}</td>
-                  <td className="py-3 px-4 font-semibold text-[color:var(--foreground)]">{m.name}</td>
-                  <td className="py-3 px-4 text-[color:var(--muted)] text-[11px] max-w-xs">{m.description || "—"}</td>
-                  <td className="py-3 px-4 text-right font-bold text-[color:var(--foreground)]">{m.physical_weightage_pct != null ? `${m.physical_weightage_pct}%` : "—"}</td>
-                  <td className="py-3 px-4 text-right font-mono text-[color:var(--muted)]">{m.financial_value_cr != null ? `₹${m.financial_value_cr} Cr` : "—"}</td>
-                  <td className="py-3 px-4 text-center font-mono text-[10px] text-[color:var(--muted)]">
-                    {m.source_page != null ? `p.${m.source_page}` : "—"}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        {baseline.milestones.length === 0 ? (
+          <p className="text-xs text-[color:var(--muted)]">No structured milestone schedules extracted from DPR text.</p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {baseline.milestones.map((m, idx) => (
+              <div key={idx} className="p-4 rounded-xl border border-[color:var(--border)] bg-[color:var(--surface-2)] space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-xs text-[color:var(--foreground)]">{m.name}</span>
+                  {m.physical_weightage_pct != null && (
+                    <span className="px-2 py-0.5 rounded bg-[color:var(--primary)]/10 text-[color:var(--primary)] font-mono text-[10px] font-bold">
+                      {m.physical_weightage_pct}% Weightage
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-[color:var(--muted)] leading-relaxed line-clamp-2">{m.description}</p>
+                {m.financial_value_cr != null && (
+                  <p className="text-[11px] font-mono text-[color:var(--foreground)] font-semibold pt-1">
+                    Value: ₹{m.financial_value_cr} Cr
+                  </p>
+                )}
+                {m.source_page != null && <p className="text-[10px] font-mono text-[color:var(--muted)]">Source: p.{m.source_page}</p>}
+                {m.evidence_snippet && <p className="text-[10px] text-[color:var(--muted)] border-l border-[color:var(--border)] pl-2">{m.evidence_snippet}</p>}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
-      {/* ── Bill of Quantities (BOQ) ── */}
-      <div className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] shadow-sm overflow-hidden">
-        <div className="px-5 py-3 border-b border-[color:var(--border)] bg-[color:var(--surface-2)]/60 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <FileSpreadsheet className="w-4 h-4 text-[color:var(--primary)]" />
-            <span className="text-xs font-bold uppercase tracking-wider">
-              Bill of Quantities (BOQ)
-            </span>
-            <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-              baseline.boq_completeness === "COMPLETE"
-                ? "bg-green-500/10 text-green-400 border border-green-500/20"
-                : "bg-blue-500/10 text-blue-400 border border-blue-500/20"
-            }`}>
-              {baseline.boq_completeness || "PARTIAL"}
-            </span>
+      {/* ── BOQ Items Schedule ── */}
+      <div className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] overflow-hidden shadow-sm">
+        <div className="p-5 border-b border-[color:var(--border)] flex items-center justify-between flex-wrap gap-2">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-lg bg-[color:var(--primary)]/10 flex items-center justify-center">
+              <FileSpreadsheet className="w-4 h-4 text-[color:var(--primary)]" />
+            </div>
+            <div>
+              <h3 className="font-bold text-xs text-[color:var(--foreground)]">Bill of Quantities (BOQ) Schedule</h3>
+              <p className="text-[10px] text-[color:var(--muted)]">Line-Item Cost Breakdown</p>
+            </div>
           </div>
           {baseline.boq_items.length > 0 && (
             <button
               onClick={() => setExpandBoq(!expandBoq)}
-              className="text-[11px] font-semibold text-[color:var(--muted)] hover:text-[color:var(--foreground)] flex items-center gap-1 transition-colors"
+              className="text-xs text-[color:var(--primary)] font-semibold hover:underline flex items-center gap-1 cursor-pointer"
             >
-              {expandBoq ? <><EyeOff className="w-3.5 h-3.5" /> Collapse</> : <><Eye className="w-3.5 h-3.5" /> View {baseline.boq_items.length} Items</>}
+              {expandBoq ? "Collapse Line Items" : `Expand All ${baseline.boq_items.length} Items`}
             </button>
           )}
         </div>
 
         {baseline.boq_items.length === 0 ? (
           <div className="p-5 text-center text-xs text-[color:var(--muted)]">
-            No line-item BOQ tables identified in DPR native stream. Evaluated via summary item schedule.
+            No line-item BOQ tables identified in DPR native stream.
+          </div>
+        ) : expandBoq ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-[color:var(--border)] bg-[color:var(--surface-2)]/50 text-[10px] uppercase font-bold text-[color:var(--muted)]">
+                <tr>
+                  <th className="py-3 px-4">Code</th>
+                  <th className="py-3 px-4">Description</th>
+                  <th className="py-3 px-4 text-right">Qty</th>
+                  <th className="py-3 px-4">Unit</th>
+                  <th className="py-3 px-4 text-right">Rate</th>
+                  <th className="py-3 px-4 text-right">Amount</th>
+                  <th className="py-3 px-4">Source</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[color:var(--border)]">
+                {baseline.boq_items.map((b, idx) => (
+                  <tr key={idx} className="hover:bg-[color:var(--surface-2)]/30">
+                    <td className="py-2.5 px-4 font-mono text-[color:var(--muted)]">{b.item_id ?? "—"}</td>
+                    <td className="py-2.5 px-4 font-medium text-[color:var(--foreground)]">{b.description || "—"}</td>
+                    <td className="py-2.5 px-4 text-right font-mono">{b.quantity ?? "—"}</td>
+                    <td className="py-2.5 px-4 font-mono">{b.unit ?? "—"}</td>
+                    <td className="py-2.5 px-4 text-right font-mono">{b.rate ?? "—"}</td>
+                    <td className="py-2.5 px-4 text-right font-mono font-semibold">{b.amount ?? "—"}</td>
+                    <td className="py-2.5 px-4 font-mono text-[color:var(--muted)]">{b.source_page != null ? `p.${b.source_page}` : "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         ) : (
-          <div className="p-4 space-y-2">
-            <p className="text-[11px] text-[color:var(--muted)]">
-              {baseline.boq_items.length} line items extracted from DPR schedule tables.
-            </p>
-            {expandBoq && (
-              <div className="overflow-x-auto max-h-72 scroll-thin border border-[color:var(--border)] rounded-xl">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-[color:var(--border)] bg-[color:var(--surface-2)] text-[10px] uppercase font-bold text-[color:var(--muted)] sticky top-0">
-                    <tr>
-                      <th className="py-2 px-3">Item Code</th>
-                      <th className="py-2 px-3">Description</th>
-                      <th className="py-2 px-3 text-right">Quantity</th>
-                      <th className="py-2 px-3 text-center">Unit</th>
-                      <th className="py-2 px-3 text-right">Rate</th>
-                      <th className="py-2 px-3 text-right">Amount</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[color:var(--border)]">
-                    {baseline.boq_items.map((b, idx) => (
-                      <tr key={idx} className="hover:bg-[color:var(--surface-2)]/40">
-                        <td className="py-2 px-3 font-mono text-[10px] text-[color:var(--muted)]">{b.item_code || `ITEM-${idx+1}`}</td>
-                        <td className="py-2 px-3 font-medium text-[11px] max-w-sm truncate">{b.description || "—"}</td>
-                        <td className="py-2 px-3 text-right font-mono">{b.quantity != null ? String(b.quantity) : "—"}</td>
-                        <td className="py-2 px-3 text-center text-[10px] text-[color:var(--muted)]">{b.unit || "—"}</td>
-                        <td className="py-2 px-3 text-right font-mono">{b.unit_rate != null ? String(b.unit_rate) : "—"}</td>
-                        <td className="py-2 px-3 text-right font-mono font-semibold">{b.total_amount != null ? String(b.total_amount) : "—"}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+          <div className="p-5 text-xs text-[color:var(--muted)]">
+            {baseline.boq_items.length} BOQ line items are available for review.
           </div>
         )}
       </div>
 
       {/* ── Technical Specifications & Statutory Clearances ── */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-
-        {/* Technical Specs */}
         <div className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5 shadow-sm space-y-3">
           <h3 className="text-xs font-bold uppercase tracking-widest text-[color:var(--muted)] flex items-center gap-2">
             <Layers className="w-3.5 h-3.5 text-[color:var(--primary)]" />
@@ -1392,7 +1520,7 @@ function AuthoritativeBaselineView({
           </h3>
           <div className="flex flex-wrap gap-2 pt-1">
             {Object.keys(baseline.technical_specifications || {}).length === 0 ? (
-              <p className="text-xs text-[color:var(--muted)]">Standard IRC / MoRTH specifications apply.</p>
+              <p className="text-xs text-[color:var(--muted)]">No technical specifications were extracted.</p>
             ) : (
               Object.entries(baseline.technical_specifications).map(([k, v]) => (
                 v != null && (
@@ -1406,23 +1534,41 @@ function AuthoritativeBaselineView({
           </div>
         </div>
 
-        {/* Statutory Clearances */}
         <div className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5 shadow-sm space-y-3">
           <h3 className="text-xs font-bold uppercase tracking-widest text-[color:var(--muted)] flex items-center gap-2">
             <TreePine className="w-3.5 h-3.5 text-emerald-400" />
-            Statutory Clearances
+            Statutory Clearances ({statutoryClearances.length})
           </h3>
-          <div className="space-y-2">
-            {clearances.map((c, i) => (
-              <div key={i} className="flex items-center justify-between p-2.5 bg-[color:var(--surface-2)]/60 border border-[color:var(--border)] rounded-xl text-xs">
-                <div>
-                  <p className="font-semibold text-[color:var(--foreground)]">{c.name}</p>
-                  <p className="text-[10px] text-[color:var(--muted)] mt-0.5">{c.status}</p>
-                </div>
-                <span className="text-[10px] font-mono text-[color:var(--muted)]">p.{c.page}</span>
-              </div>
-            ))}
-          </div>
+          {statutoryClearances.length === 0 ? (
+            <p className="text-xs text-[color:var(--muted)] py-2">No statutory clearances recorded in this DPR.</p>
+          ) : (
+            <div className="space-y-2">
+              {statutoryClearances.map((c, i) => {
+                const tone = FINDING_STATUS_STYLE[c.status] || FINDING_STATUS_STYLE.INSUFFICIENT_EVIDENCE;
+                return (
+                  <div key={i} className="p-2.5 bg-[color:var(--surface-2)]/60 border border-[color:var(--border)] rounded-xl text-xs">
+                    <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-[color:var(--foreground)] truncate">{c.name}</p>
+                      {c.code && <p className="text-[9px] font-mono text-[color:var(--muted)]">{c.code}</p>}
+                      <p className={`text-[10px] mt-0.5 ${tone.text} font-mono font-semibold`}>
+                        {c.status}
+                      </p>
+                    </div>
+                    {c.page && (
+                      <span className="text-[10px] font-mono text-[color:var(--muted)] shrink-0 px-2 py-0.5 bg-[color:var(--surface)] rounded border border-[color:var(--border)]">
+                        p.{c.page}
+                      </span>
+                    )}
+                    </div>
+                    {c.snippet && <p className="text-[10px] text-[color:var(--muted)] mt-2 leading-relaxed">{c.snippet}</p>}
+                    {c.source && <p className="text-[9px] text-[color:var(--muted)] mt-1">Source: {c.source}</p>}
+                    {c.remedy && <p className="text-[9px] text-amber-400 mt-1">Action: {c.remedy}</p>}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
@@ -1453,28 +1599,40 @@ function AuthoritativeBaselineView({
 // ── Compliance Corpus View ───────────────────────────────────────────────────
 
 function ComplianceCorpusView({
-  findings, loading, accounting, passCount, failCount, warnCount, insufficientCount,
+  findings, loading, accounting, error, onRetry,
 }: {
   findings: AtlasComplianceFinding[];
   loading: boolean;
-  accounting?: { total_loaded?: number; evaluated?: number; sector_skipped?: number; silent_drops?: number } | Record<string, unknown>;
-  passCount: number;
-  failCount: number;
-  warnCount: number;
-  insufficientCount: number;
+  accounting?: { total_loaded?: number; evaluated?: number; skipped?: number; silent_drops?: number } | Record<string, unknown>;
+  error: string | null;
+  onRetry: () => void;
 }) {
   const [severityFilter, setSeverityFilter] = useState<string>("all");
+  const [statusFilter, setStatusFilter] = useState<string>("all");
   const [search, setSearch] = useState("");
+
+  const statusCounts = useMemo(() => findings.reduce<Record<string, number>>((counts, finding) => {
+    counts[finding.status] = (counts[finding.status] || 0) + 1;
+    return counts;
+  }, {}), [findings]);
+  const displayedStatuses = Array.from(new Set([
+    "PASS", "FAIL", "WARNING", "PRESENT", "INSUFFICIENT_EVIDENCE", "NOT_CHECKED",
+    ...Object.keys(statusCounts),
+  ]));
+  const clearanceFindingCount = findings.filter((finding) => finding.finding_type === "statutory_clearance").length;
 
   const filtered = useMemo(() => {
     return findings.filter((f) => {
       if (severityFilter !== "all" && f.severity !== severityFilter) return false;
-      if (search && !f.rule_id.toLowerCase().includes(search.toLowerCase()) && !(f.reason || "").toLowerCase().includes(search.toLowerCase())) return false;
+      if (statusFilter !== "all" && f.status !== statusFilter) return false;
+      const searchable = [f.rule_id, f.display_name, f.reason, f.category, f.evidence_text, f.source_document, f.clause_ref, f.clearance_code]
+        .filter(Boolean).join(" ").toLowerCase();
+      if (search && !searchable.includes(search.toLowerCase())) return false;
       return true;
     });
-  }, [findings, severityFilter, search]);
+  }, [findings, severityFilter, statusFilter, search]);
 
-  const acc = (accounting as { total_loaded?: number; evaluated?: number; sector_skipped?: number; silent_drops?: number }) || {};
+  const acc = (accounting as { total_loaded?: number; evaluated?: number; skipped?: number; silent_drops?: number }) || {};
 
   return (
     <div className="space-y-6">
@@ -1487,34 +1645,33 @@ function ComplianceCorpusView({
             Full Compliance Rule Corpus Evaluation
           </h3>
           <span className="text-[10px] text-green-400 font-bold bg-green-500/10 px-2 py-0.5 rounded border border-green-500/20">
-            0 Silent Drops Verified
+            {acc.silent_drops != null ? `${acc.silent_drops} Silent Drops Verified` : "Rule Accounting Unavailable"}
           </span>
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <StatBox label="Total Rules Loaded" value={String(acc.total_loaded || 65)} color="indigo" />
-          <StatBox label="Rules Evaluated" value={String(acc.evaluated || findings.length || 62)} color="blue" />
-          <StatBox label="Sector-Skipped" value={String(acc.sector_skipped || 3)} color="muted" />
-          <StatBox label="Silent Drops" value={String(acc.silent_drops || 0)} color="green" />
+          <StatBox label="Total Rules Loaded" value={acc.total_loaded != null ? String(acc.total_loaded) : "N/A"} color="indigo" />
+          <StatBox label="Rules Evaluated" value={acc.evaluated != null ? String(acc.evaluated) : "N/A"} color="blue" />
+          <StatBox label="Sector-Skipped" value={acc.skipped != null ? String(acc.skipped) : "N/A"} color="muted" />
+          <StatBox label="Silent Drops" value={acc.silent_drops != null ? String(acc.silent_drops) : "N/A"} color="green" />
         </div>
+        <p className="mt-3 text-[10px] text-[color:var(--muted)]">
+          Displaying {findings.length} backend finding records, including {clearanceFindingCount} statutory clearance assessments appended to the evaluated rule stream.
+        </p>
 
         {/* Pass/Fail Breakdown */}
-        <div className="flex items-center gap-3 mt-4 pt-4 border-t border-[color:var(--border)] flex-wrap">
-          <span className="text-xs text-[color:var(--muted)]">Status:</span>
-          <span className="px-2.5 py-1 rounded-lg bg-green-500/10 text-green-400 border border-green-500/20 text-xs font-bold">
-            ✓ {passCount} PASS
-          </span>
-          <span className="px-2.5 py-1 rounded-lg bg-red-500/10 text-red-400 border border-red-500/20 text-xs font-bold">
-            ✗ {failCount} FAIL
-          </span>
-          <span className="px-2.5 py-1 rounded-lg bg-amber-500/10 text-amber-400 border border-amber-500/20 text-xs font-bold">
-            ⚠ {warnCount} WARNING
-          </span>
-          {insufficientCount > 0 && (
-            <span className="px-2.5 py-1 rounded-lg bg-[color:var(--surface-2)] text-[color:var(--muted)] border border-[color:var(--border)] text-xs font-bold" title="Insufficient Evidence: rule topic was identified but compliance status cannot be determined from DPR text alone. Manual review required.">
-              ◌ {insufficientCount} NEEDS REVIEW
-            </span>
-          )}
+        <div className="flex items-center gap-2 mt-4 pt-4 border-t border-[color:var(--border)] flex-wrap">
+          <button onClick={() => setStatusFilter("all")} className={`px-2.5 py-1 rounded-lg border text-xs font-bold ${statusFilter === "all" ? "border-[color:var(--primary)] text-[color:var(--primary)]" : "border-[color:var(--border)] text-[color:var(--muted)]"}`}>
+            {findings.length} ALL FINDINGS
+          </button>
+          {displayedStatuses.map((status) => {
+            const style = FINDING_STATUS_STYLE[status] || FINDING_STATUS_STYLE.NOT_APPLICABLE;
+            return (
+              <button key={status} onClick={() => setStatusFilter(status)} className={`px-2.5 py-1 rounded-lg border text-xs font-bold ${style.bg} ${style.text} ${statusFilter === status ? "ring-1 ring-[color:var(--primary)]" : ""}`}>
+                {statusCounts[status] || 0} {status}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -1548,6 +1705,11 @@ function ComplianceCorpusView({
       {loading ? (
         <div className="p-8 text-center text-[color:var(--muted)] flex items-center justify-center gap-2">
           <Loader2 className="w-4 h-4 animate-spin" /> Evaluating compliance findings…
+        </div>
+      ) : error ? (
+        <div className="p-8 text-center">
+          <p className="text-xs text-red-400">{error}</p>
+          <button onClick={onRetry} className="mt-2 text-xs text-[color:var(--primary)] hover:underline">Retry findings</button>
         </div>
       ) : filtered.length === 0 ? (
         <p className="p-8 text-center text-xs text-[color:var(--muted)]">No compliance findings match the current filter.</p>
@@ -1584,6 +1746,7 @@ function ComplianceCard({ finding }: { finding: AtlasComplianceFinding }) {
               <span className="text-[10px] text-[color:var(--muted)] capitalize">· {finding.category}</span>
             )}
           </div>
+          {finding.display_name && <p className="text-xs font-semibold text-[color:var(--foreground)]">{finding.display_name}</p>}
           {finding.reason && (
             <p className="text-xs text-[color:var(--foreground)] mt-1">{finding.reason}</p>
           )}
@@ -1614,6 +1777,9 @@ function ComplianceCard({ finding }: { finding: AtlasComplianceFinding }) {
               <span className="font-bold">Required Remedy: </span>{finding.remedy_hint}
             </div>
           )}
+          {finding.source_document && (
+            <p className="text-[10px] text-[color:var(--muted)]">Source: {finding.source_document}{finding.clause_ref ? ` · ${finding.clause_ref}` : ""}</p>
+          )}
         </div>
       )}
     </div>
@@ -1622,7 +1788,7 @@ function ComplianceCard({ finding }: { finding: AtlasComplianceFinding }) {
 
 // ── Audit Log Sub-View ────────────────────────────────────────────────────────
 
-function AuditLogView({ logs, loading, onRefresh }: { logs: AtlasAuditLog[]; loading: boolean; onRefresh: () => void }) {
+function AuditLogView({ logs, loading, error, onRefresh }: { logs: AtlasAuditLog[]; loading: boolean; error: string | null; onRefresh: () => void }) {
   return (
     <div className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] shadow-sm overflow-hidden space-y-4 p-6">
       <div className="flex items-center justify-between border-b border-[color:var(--border)] pb-4">
@@ -1638,6 +1804,11 @@ function AuditLogView({ logs, loading, onRefresh }: { logs: AtlasAuditLog[]; loa
       {loading ? (
         <div className="p-8 text-center text-xs text-[color:var(--muted)] flex items-center justify-center gap-2">
           <Loader2 className="w-4 h-4 animate-spin" /> Loading immutable audit records…
+        </div>
+      ) : error ? (
+        <div className="p-8 text-center">
+          <p className="text-xs text-red-400">{error}</p>
+          <button onClick={onRefresh} className="mt-2 text-xs text-[color:var(--primary)] hover:underline">Retry audit trail</button>
         </div>
       ) : logs.length === 0 ? (
         <p className="p-8 text-center text-xs text-[color:var(--muted)]">No audit logs recorded yet.</p>
@@ -1669,7 +1840,7 @@ function AuditLogView({ logs, loading, onRefresh }: { logs: AtlasAuditLog[]; loa
 
 // ── Small UI Building Blocks ──────────────────────────────────────────────────
 
-function LifecycleStep({ label, active, current, isFinal = false }: { label: string; active: boolean; current: boolean; isFinal?: boolean }) {
+function LifecycleStep({ label, active, current }: { label: string; active: boolean; current: boolean }) {
   return (
     <span className={`px-2.5 py-1 rounded-lg font-bold transition-all ${
       current
@@ -1751,7 +1922,7 @@ function EmptyProjectState({ isAuthority, onCreateProject }: { isAuthority: bool
       </div>
       <h2 className="text-base font-bold">Select or Create a Project</h2>
       <p className="text-xs text-[color:var(--muted)] max-w-sm mt-1 leading-relaxed">
-        Choose a registered highway project from the sidebar to inspect its DPR baseline promise.
+        Choose a registered infrastructure project from the sidebar to inspect its DPR baseline promise.
       </p>
       {isAuthority && (
         <button

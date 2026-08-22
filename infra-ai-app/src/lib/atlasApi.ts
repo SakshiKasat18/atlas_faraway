@@ -52,9 +52,9 @@ async function atlasPost<T>(path: string, body: unknown, requireAuth = true): Pr
   return r.json();
 }
 
-async function atlasGet<T>(path: string, requireAuth = false): Promise<T> {
+async function atlasGet<T>(path: string, requireAuth = false, signal?: AbortSignal): Promise<T> {
   const headers: Record<string, string> = requireAuth ? authHeaders() : {};
-  const r = await fetch(`${ATLAS_BASE}${path}`, { headers });
+  const r = await fetch(`${ATLAS_BASE}${path}`, { headers, signal });
   if (!r.ok) {
     const err = await r.json().catch(() => ({ detail: r.statusText }));
     throw new Error(typeof err.detail === "string" ? err.detail : JSON.stringify(err.detail));
@@ -141,12 +141,12 @@ export type AtlasMilestone = {
 };
 
 export type AtlasBoqItem = {
-  item_code?: string | null;
+  item_id?: string | null;
   description?: string | null;
   quantity?: number | string | null;
   unit?: string | null;
-  unit_rate?: number | string | null;
-  total_amount?: number | string | null;
+  rate?: number | string | null;
+  amount?: number | string | null;
   category?: string | null;
   source_page?: number | null;
 };
@@ -173,24 +173,39 @@ export type AtlasBaseline = {
   compliance_accounting?: {
     total_loaded?: number;
     evaluated?: number;
-    sector_skipped?: number;
+    skipped?: number;
     silent_drops?: number;
+    warnings?: number;
+    passed?: number;
+    failed?: number;
+    not_checked?: number;
+    insufficient_evidence?: number;
+    not_applicable?: number;
   } | Record<string, unknown>;
   document_classification?: {
     document_type?: string;
     confidence?: number;
     reason?: string;
   };
-  validation_details?: Record<string, unknown>;
+  validation_details?: {
+    total_pages?: number;
+    text_pages?: number;
+    ocr_pages?: number;
+    table_pages?: number;
+    pages_failed?: number;
+    [key: string]: unknown;
+  };
   milestones: AtlasMilestone[];
-  deterministic_checks: Record<string, unknown>;
+  deterministic_checks: Record<string, unknown> & {
+    risk_score?: AtlasRiskScore;
+  };
   provenance: Record<string, unknown>;
 };
 
 export type AtlasComplianceFinding = {
   rule_id: string;
   category: string;
-  severity: "mandatory" | "conditional" | "best_practice";
+  severity: "mandatory" | "conditional" | "best_practice" | "advisory";
   status:
     | "PASS"
     | "FAIL"
@@ -206,7 +221,34 @@ export type AtlasComplianceFinding = {
   page_number: number | null;
   confidence: number;
   source_document: string | null;
+  clause_ref?: string | null;
   remedy_hint: string | null;
+  finding_type?: "compliance_rule" | "statutory_clearance";
+  display_name?: string | null;
+  clearance_code?: string | null;
+};
+
+export type AtlasRiskComponent = {
+  score: number;
+  max: number;
+  notes?: string[];
+  fails?: number;
+  warnings?: number;
+  missing?: number;
+  expired?: number;
+};
+
+export type AtlasRiskScore = {
+  total_risk_score: number;
+  compliance_pct: number;
+  risk_level: string;
+  recommendation: string;
+  recommendation_label?: string;
+  breakdown?: {
+    cost_integrity_risk?: AtlasRiskComponent;
+    technical_completeness_risk?: AtlasRiskComponent;
+    clearance_completeness_risk?: AtlasRiskComponent;
+  };
 };
 
 export type AtlasAuditLog = {
@@ -247,8 +289,8 @@ export async function atlasBootstrapAuthority(fields: {
   return atlasPost<AtlasAuthResponse>("/auth/bootstrap-authority", fields, false);
 }
 
-export async function atlasGetMe(): Promise<AtlasUser> {
-  return atlasGet<AtlasUser>("/auth/me", true);
+export async function atlasGetMe(signal?: AbortSignal): Promise<AtlasUser> {
+  return atlasGet<AtlasUser>("/auth/me", true, signal);
 }
 
 export async function atlasDemoLogin(role: "AUTHORITY" | "CONTRACTOR" | "INSPECTOR"): Promise<AtlasAuthResponse> {
@@ -283,7 +325,15 @@ export async function atlasGetProject(projectId: string): Promise<{
   baselines_count: number;
   approved_baseline: AtlasBaseline | null;
 }> {
-  return atlasGet(`/projects/${projectId}`, false);
+  return atlasGet(`/projects/${encodeURIComponent(projectId)}`, false);
+}
+
+export async function atlasDeleteProject(projectId: string): Promise<{
+  status: string;
+  project_id: string;
+  project_name: string;
+}> {
+  return atlasDelete(`/projects/${encodeURIComponent(projectId)}`);
 }
 
 // ── DPR API ────────────────────────────────────────────────────────────────────
@@ -311,8 +361,8 @@ export async function atlasUploadDpr(projectId: string, file: File): Promise<{
   return r.json();
 }
 
-export async function atlasListDprs(projectId: string): Promise<AtlasDprDocument[]> {
-  return atlasGet<AtlasDprDocument[]>(`/projects/${projectId}/dprs`, false);
+export async function atlasListDprs(projectId: string, signal?: AbortSignal): Promise<AtlasDprDocument[]> {
+  return atlasGet<AtlasDprDocument[]>(`/projects/${encodeURIComponent(projectId)}/dprs`, false, signal);
 }
 
 export async function atlasDeleteDpr(dprId: string): Promise<{
@@ -336,8 +386,8 @@ export async function atlasProcessDpr(dprId: string): Promise<AtlasProcessResult
   return r.json();
 }
 
-export async function atlasGetBaseline(dprId: string): Promise<AtlasBaseline> {
-  return atlasGet<AtlasBaseline>(`/dprs/${dprId}/baseline`, false);
+export async function atlasGetBaseline(dprId: string, signal?: AbortSignal): Promise<AtlasBaseline> {
+  return atlasGet<AtlasBaseline>(`/dprs/${encodeURIComponent(dprId)}/baseline`, false, signal);
 }
 
 export async function atlasApproveBaseline(dprId: string, notes?: string): Promise<{
@@ -350,8 +400,8 @@ export async function atlasApproveBaseline(dprId: string, notes?: string): Promi
   return atlasPost(`/dprs/${dprId}/baseline/approve`, { notes });
 }
 
-export async function atlasGetComplianceFindings(dprId: string): Promise<AtlasComplianceFinding[]> {
-  return atlasGet<AtlasComplianceFinding[]>(`/dprs/${dprId}/compliance-findings`, false);
+export async function atlasGetComplianceFindings(dprId: string, signal?: AbortSignal): Promise<AtlasComplianceFinding[]> {
+  return atlasGet<AtlasComplianceFinding[]>(`/dprs/${encodeURIComponent(dprId)}/compliance-findings`, false, signal);
 }
 
 // ── Audit Logs API ─────────────────────────────────────────────────────────────

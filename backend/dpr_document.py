@@ -74,6 +74,10 @@ class ProcessedPage:
     images: list[PageImage] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     ocr_confidence: Optional[float] = None
+    native_char_count: int = 0
+    ocr_required: bool = False
+    ocr_attempted: bool = False
+    ocr_succeeded: bool = False
 
     @property
     def is_readable(self) -> bool:
@@ -126,7 +130,17 @@ class ProcessedDocument:
     @property
     def all_text_chunks(self) -> list[dict[str, Any]]:
         """Emit the legacy {'page': N, 'text': str} format consumed by existing extractors."""
-        return [{"page": p.page, "text": p.full_text_with_tables} for p in self.pages]
+        return [
+            {
+                "page": p.page,
+                "text": p.full_text_with_tables,
+                "extraction_method": (
+                    "OCR" if p.extraction_method == "pytesseract_ocr" else "native_text"
+                ),
+                "tables": p.tables,
+            }
+            for p in self.pages
+        ]
 
     def page(self, n: int) -> Optional[ProcessedPage]:
         for p in self.pages:
@@ -156,4 +170,22 @@ class ProcessedDocument:
             "image_pages": self.metadata.image_pages,
             "total_chars": self.metadata.total_chars,
             "extraction_warnings": self.metadata.extraction_warnings,
+            "page_details": [
+                {
+                    "page": page.page,
+                    "native_text_available": page.native_char_count >= 30,
+                    "native_text_char_count": page.native_char_count,
+                    "text_char_count": page.char_count,
+                    "ocr_required": page.ocr_required,
+                    "ocr_attempted": page.ocr_attempted,
+                    "ocr_succeeded": page.ocr_succeeded,
+                    "table_detected": bool(page.tables),
+                    "extraction_failed": page.status in (PageStatus.FAILED, PageStatus.OCR_FAILED),
+                    "extraction_method": (
+                        "OCR" if page.extraction_method == "pytesseract_ocr" else "native_text"
+                    ),
+                    "warnings": page.warnings,
+                }
+                for page in self.pages
+            ],
         }

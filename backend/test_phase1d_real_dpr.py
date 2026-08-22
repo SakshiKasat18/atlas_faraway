@@ -409,7 +409,7 @@ STATE: dict = {}
 # ── Step 0: Authenticate ──────────────────────────────────────────────────────
 
 def test_00_auth_setup():
-    """Create authority and contractor users for the test session."""
+    """Create or login authority and contractor users for the test session."""
     r = client.post("/api/v1/auth/bootstrap-authority", json={
         "email": "ce_nhai@nhai.gov.in",
         "password": "Authority@2026!",
@@ -417,7 +417,9 @@ def test_00_auth_setup():
         "organization": "NHAI",
         "bootstrap_key": "atlas-authority-bootstrap-secret-2026",
     })
-    assert r.status_code == 200, f"Authority bootstrap failed: {r.text}"
+    if r.status_code != 200:
+        r = client.post("/api/v1/auth/login", data={"username": "ce_nhai@nhai.gov.in", "password": "Authority@2026!"})
+    assert r.status_code == 200, f"Authority bootstrap/login failed: {r.text}"
     STATE["auth_token"] = r.json()["access_token"]
     STATE["auth_user"] = r.json()["user"]
 
@@ -428,13 +430,16 @@ def test_00_auth_setup():
         "role": "CONTRACTOR",
         "organization": "L&T Infrastructure Engineering",
     })
-    assert r2.status_code == 200, f"Contractor registration failed: {r2.text}"
+    if r2.status_code != 200:
+        r2 = client.post("/api/v1/auth/login", data={"username": "site_manager@lt.com", "password": "Contractor@2026!"})
+    assert r2.status_code == 200, f"Contractor registration/login failed: {r2.text}"
     STATE["contractor_token"] = r2.json()["access_token"]
     print(f"\n✓ Auth: authority={STATE['auth_user']['email']}, role={STATE['auth_user']['role']}")
 
 
 def test_01_project_creation():
     """Create the NH-48 project via API (AUTHORITY only)."""
+    headers = {"Authorization": f"Bearer {STATE['auth_token']}"}
     r = client.post("/api/v1/projects", json={
         "id": "PRJ-NH48-PNE-SAT-PKG03",
         "name": "Four-Laning of NH-48 Pune–Satara (Pkg 03)",
@@ -446,10 +451,13 @@ def test_01_project_creation():
         "longitude": 74.2154,
         "planned_start_date": "2024-04-01",
         "planned_end_date": "2026-09-30",
-    }, headers={"Authorization": f"Bearer {STATE['auth_token']}"})
-    assert r.status_code == 200, f"Project creation failed: {r.text}"
-    STATE["project_id"] = r.json()["id"]
-    print(f"\n✓ Project created: {STATE['project_id']}")
+    }, headers=headers)
+    if r.status_code in (400, 409):
+        # Project already exists, fetch it
+        r = client.get("/api/v1/projects/PRJ-NH48-PNE-SAT-PKG03", headers=headers)
+    assert r.status_code == 200, f"Project creation/fetch failed: {r.text}"
+    STATE["project_id"] = "PRJ-NH48-PNE-SAT-PKG03"
+    print(f"\n✓ Project active: {STATE['project_id']}")
 
     # Verify contractor CANNOT create project
     r_deny = client.post("/api/v1/projects", json={

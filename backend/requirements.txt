@@ -23,6 +23,7 @@ pillow
 pdf2image
 pytesseract
 pypdf
+pdfplumber
 
 # ── Satellite Intelligence ────────────────────────────────────────────────────
 rasterio>=1.4

@@ -37,6 +37,7 @@ from auth import (
 )
 from storage_service import get_storage_service
 from dpr_pipeline import process_dpr_file
+from clearance_validator import CLEARANCE_DEFS
 
 router = APIRouter()
 
@@ -360,6 +361,40 @@ def get_project_db(project_id: str, db: Session = Depends(get_db)):
         "approved_baseline": next((b for b in baselines if b.is_approved), None),
     }
 
+@router.delete("/projects/{project_id}", status_code=200)
+def delete_project(
+    project_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_role(models.UserRole.AUTHORITY)),
+):
+    project = db.query(models.Project).filter(models.Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    dprs = db.query(models.DPRDocument).filter(models.DPRDocument.project_id == project_id).all()
+    log_audit_event(
+        db, current_user, "PROJECT_DELETED", "PROJECT", project.id, None,
+        {"name": project.name, "dpr_count": len(dprs)},
+        ip=request.client.host if request.client else None,
+    )
+
+    for dpr in dprs:
+        try:
+            from pathlib import Path as _Path
+            path = _Path(dpr.file_path)
+            if path.is_absolute() and path.exists():
+                path.unlink()
+            else:
+                storage.delete_file(dpr.file_path)
+        except Exception:
+            pass
+
+    project_name = project.name
+    db.delete(project)
+    db.commit()
+    return {"status": "deleted", "project_id": project_id, "project_name": project_name}
+
 # ── DPR Ingestion & Baseline Management ───────────────────────────────────────
 
 @router.post("/projects/{project_id}/dprs")
@@ -494,7 +529,11 @@ def delete_dpr_document(
         pass  # File may already be deleted or moved; don't block DB cleanup
 
 
-    # Delete the DPR record — cascades to ComplianceFinding and ProjectBaseline
+    # Delete associated findings and unapproved baselines explicitly
+    db.query(models.ComplianceFinding).filter(models.ComplianceFinding.dpr_document_id == dpr_id).delete(synchronize_session=False)
+    db.query(models.ProjectBaseline).filter(models.ProjectBaseline.dpr_document_id == dpr_id).delete(synchronize_session=False)
+
+    # Delete the DPR record
     db.delete(dpr)
     db.commit()
 
@@ -533,8 +572,7 @@ def process_and_ingest_dpr(
             "document_type": classification.get("document_type", "UNKNOWN"),
             "classification_confidence": classification.get("confidence"),
             "rejection_reason": classification.get("reason"),
-            "total_pages": doc_stats.get("total_pages"),
-            "total_chars": doc_stats.get("total_chars"),
+            **doc_stats,
         }
         db.commit()
         log_audit_event(db, current_user, "DPR_REJECTED", "DPR_DOCUMENT", dpr.id, None, result["validation_errors"], ip=request.client.host if request.client else None)
@@ -584,15 +622,7 @@ def process_and_ingest_dpr(
         "document_type": classification.get("document_type", "UNKNOWN"),
         "classification_confidence": classification.get("confidence"),
         "section_coverage": result.get("section_coverage", {}),
-        "total_pages": doc_stats.get("total_pages"),
-        "pages_processed": doc_stats.get("pages_processed"),
-        "pages_failed": doc_stats.get("pages_failed"),
-        "text_pages": doc_stats.get("text_pages"),
-        "ocr_pages": doc_stats.get("ocr_pages"),
-        "table_pages": doc_stats.get("table_pages"),
-        "image_pages": doc_stats.get("image_pages"),
-        "total_chars": doc_stats.get("total_chars"),
-        "extraction_warnings": doc_stats.get("extraction_warnings", []),
+        **doc_stats,
         "compliance_rules_loaded": result.get("compliance_accounting", {}).get("total_loaded"),
         "compliance_rules_evaluated": result.get("compliance_accounting", {}).get("evaluated"),
     }
@@ -611,6 +641,11 @@ def process_and_ingest_dpr(
             evidence_snippet=m.get("evidence_snippet"),                  # Phase 1D1: snippet
         )
         db.add(milestone)
+
+    # Findings are derived from this DPR and must not accumulate stale copies on reprocessing.
+    db.query(models.ComplianceFinding).filter(
+        models.ComplianceFinding.dpr_document_id == dpr.id
+    ).delete(synchronize_session=False)
 
     for cf in result.get("compliance_findings", []):
         finding = models.ComplianceFinding(
@@ -647,11 +682,14 @@ def process_and_ingest_dpr(
         "milestones_count": len(extracted.get("milestones", [])),
         "compliance_findings_count": len(result.get("compliance_findings", [])),
         "deterministic_checks": extracted.get("deterministic_checks"),
+        "classification": result.get("classification", {}),
     }
 
 @router.get("/dprs/{dpr_id}/baseline")
 def get_dpr_baseline(dpr_id: str, db: Session = Depends(get_db)):
-    baseline = db.query(models.ProjectBaseline).filter(models.ProjectBaseline.dpr_document_id == dpr_id).first()
+    baseline = db.query(models.ProjectBaseline).filter(
+        models.ProjectBaseline.dpr_document_id == dpr_id
+    ).order_by(models.ProjectBaseline.version_number.desc()).first()
     if not baseline:
         raise HTTPException(status_code=404, detail="No baseline found for this DPR")
 
@@ -708,7 +746,9 @@ def approve_dpr_baseline(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_role(models.UserRole.AUTHORITY)),
 ):
-    baseline = db.query(models.ProjectBaseline).filter(models.ProjectBaseline.dpr_document_id == dpr_id).first()
+    baseline = db.query(models.ProjectBaseline).filter(
+        models.ProjectBaseline.dpr_document_id == dpr_id
+    ).order_by(models.ProjectBaseline.version_number.desc()).first()
     if not baseline:
         raise HTTPException(status_code=404, detail="Baseline not found")
 
@@ -747,6 +787,7 @@ def approve_dpr_baseline(
 @router.get("/dprs/{dpr_id}/compliance-findings")
 def get_dpr_compliance_findings(dpr_id: str, db: Session = Depends(get_db)):
     findings = db.query(models.ComplianceFinding).filter(models.ComplianceFinding.dpr_document_id == dpr_id).all()
+    clearance_metadata = {item["rule_id"]: item for item in CLEARANCE_DEFS}
     return [
         {
             "rule_id": f.rule_id,
@@ -758,7 +799,11 @@ def get_dpr_compliance_findings(dpr_id: str, db: Session = Depends(get_db)):
             "page_number": f.page_number,
             "confidence": f.confidence,
             "source_document": f.source_document,
-            "remedy_hint": f.remedy_hint,
+            "clause_ref": f.clause_ref,
+            "remedy_hint": None if f.status in ("PASS", "PRESENT") else f.remedy_hint,
+            "finding_type": "statutory_clearance" if f.rule_id in clearance_metadata else "compliance_rule",
+            "display_name": clearance_metadata.get(f.rule_id, {}).get("label"),
+            "clearance_code": clearance_metadata.get(f.rule_id, {}).get("code"),
         }
         for f in findings
     ]

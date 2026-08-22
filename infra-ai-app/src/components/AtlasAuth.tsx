@@ -37,7 +37,7 @@ const PERSONAS = [
     icon: Gavel,
     title: "Authority",
     subtitle: "Chief Engineer",
-    org: "NHAI / Project Authority",
+    org: "Registered Project Authority",
     color: "from-amber-500/20 to-amber-600/10 border-amber-500/30 hover:border-amber-400/60",
     badge: "bg-amber-500/10 text-amber-400 border-amber-500/20",
     iconColor: "text-amber-400",
@@ -48,7 +48,7 @@ const PERSONAS = [
     icon: HardHat,
     title: "Contractor",
     subtitle: "EPC Contractor",
-    org: "Larsen & Toubro Limited",
+    org: "Registered EPC Organization",
     color: "from-blue-500/20 to-blue-600/10 border-blue-500/30 hover:border-blue-400/60",
     badge: "bg-blue-500/10 text-blue-400 border-blue-500/20",
     iconColor: "text-blue-400",
@@ -59,7 +59,7 @@ const PERSONAS = [
     icon: ClipboardCheck,
     title: "Inspector",
     subtitle: "Field Inspector",
-    org: "MoRTH / Quality Cell",
+    org: "Registered Inspection Organization",
     color: "from-green-500/20 to-green-600/10 border-green-500/30 hover:border-green-400/60",
     badge: "bg-green-500/10 text-green-400 border-green-500/20",
     iconColor: "text-green-400",
@@ -266,7 +266,7 @@ export function AtlasAuth({ onAuthenticated }: Props) {
                           <Building className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[color:var(--muted)]" />
                           <input
                             type="text" value={organization} onChange={(e) => setOrganization(e.target.value)}
-                            placeholder="L&T / MoRTH"
+                            placeholder="Organization name"
                             className="w-full pl-9 pr-3 py-2.5 text-sm bg-[color:var(--surface-2)] border border-[color:var(--border)] rounded-xl focus:outline-none focus:border-[color:var(--primary)] transition-colors"
                           />
                         </div>

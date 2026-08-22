@@ -137,8 +137,11 @@ def validate_dpr_preflight(
     full_text_lower = full_text.lower()
 
     # ── 2. Disqualifying non-DPR patterns ─────────────────────────────────────
+    # Consultant CVs, invoices, and approvals commonly appear as DPR appendices.
+    # Document identity is established from the opening pages, not all annexures.
+    identity_text = "\n".join(p.get("text", "") for p in pages[:10]).lower()
     for pattern, min_hits, reason in DISQUALIFYING_PATTERNS:
-        matches = re.findall(pattern, full_text_lower, re.IGNORECASE)
+        matches = re.findall(pattern, identity_text, re.IGNORECASE)
         if len(matches) >= min_hits:
             errors.append(
                 f"Document rejected: {reason}. "

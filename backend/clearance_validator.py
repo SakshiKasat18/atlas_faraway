@@ -156,7 +156,7 @@ def validate_clearances_from_pages(pages: list[dict[str, Any]]) -> list[dict[str
             "clause_ref": cdef["code"],
             "remedy_hint": (
                 f"Obtain and attach certified copy of {cdef['label']}."
-                if status not in ("PASS",) else ""
+                if status not in ("PASS", "PRESENT") else ""
             ),
         })
 

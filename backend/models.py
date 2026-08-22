@@ -125,7 +125,7 @@ class DPRDocument(Base):
     # Relationships
     project = relationship("Project", back_populates="dprs")
     uploader = relationship("User", back_populates="dpr_uploads")
-    baselines = relationship("ProjectBaseline", back_populates="dpr_document")
+    baselines = relationship("ProjectBaseline", back_populates="dpr_document", cascade="all, delete-orphan")
     compliance_findings = relationship("ComplianceFinding", back_populates="dpr_document", cascade="all, delete-orphan")
 
     __table_args__ = (
