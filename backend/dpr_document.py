@@ -37,6 +37,18 @@ class PageStatus:
     FAILED = "FAILED"
 
 
+class ImageStatus:
+    """Outcome of the diagram/figure OCR pass for a single embedded image."""
+    DETECTED = "DETECTED"                    # found, not yet considered
+    OCR_TEXT_EXTRACTED = "OCR_TEXT_EXTRACTED"
+    OCR_EMPTY = "OCR_EMPTY"                  # OCR ran, produced nothing legible
+    OCR_FAILED = "OCR_FAILED"
+    OCR_UNAVAILABLE = "OCR_UNAVAILABLE"      # tesseract/poppler not installed
+    SKIPPED_TOO_SMALL = "SKIPPED_TOO_SMALL"  # logo/rule/bullet-sized artwork
+    SKIPPED_PAGE_SCAN = "SKIPPED_PAGE_SCAN"  # covers the page — page OCR handles it
+    SKIPPED_BUDGET = "SKIPPED_BUDGET"        # per-document diagram OCR cap reached
+
+
 # ── Per-Page Representations ──────────────────────────────────────────────────
 
 @dataclass
@@ -57,9 +69,11 @@ class PageImage:
     """Metadata about an image found on a page."""
     page: int
     image_index: int
-    bbox: Optional[tuple[float, float, float, float]] = None  # (x0, y0, x1, y1)
-    ocr_text: Optional[str] = None  # filled if OCR run on this image
-    extraction_status: str = "DETECTED"
+    bbox: Optional[tuple[float, float, float, float]] = None  # (x0, top, x1, bottom)
+    ocr_text: Optional[str] = None  # filled by the diagram OCR pass
+    extraction_status: str = ImageStatus.DETECTED
+    area_ratio: Optional[float] = None   # fraction of the page this image covers
+    ocr_confidence: Optional[float] = None
 
 
 @dataclass
@@ -78,6 +92,8 @@ class ProcessedPage:
     ocr_required: bool = False
     ocr_attempted: bool = False
     ocr_succeeded: bool = False
+    page_width: float = 0.0    # PDF points
+    page_height: float = 0.0   # PDF points
 
     @property
     def is_readable(self) -> bool:
@@ -90,6 +106,21 @@ class ProcessedPage:
         for tbl in self.tables:
             parts.append(tbl.raw_text)
         return "\n".join(parts)
+
+    @property
+    def diagram_text(self) -> str:
+        """
+        Text recovered from embedded figures/diagrams by the image OCR pass.
+
+        Kept OUT of full_text_with_tables on purpose: drawing callouts are noisy
+        (stray dimensions, legend fragments) and would corrupt the budget/BOQ
+        regexes that scan page text. Consumers opt in explicitly.
+        """
+        return "\n".join(
+            img.ocr_text.strip()
+            for img in self.images
+            if img.ocr_text and img.ocr_text.strip()
+        )
 
 
 # ── Document-Level Representation ─────────────────────────────────────────────
@@ -109,6 +140,11 @@ class DocumentMetadata:
     image_pages: int
     total_chars: int
     processing_time_seconds: float
+    ocr_language: str = "eng"
+    ocr_table_pages: int = 0      # pages whose tables were recovered from OCR layout
+    diagram_pages: int = 0        # pages with at least one OCR'd figure
+    diagrams_ocr_count: int = 0   # figures that yielded text
+    diagram_text_chars: int = 0
     extraction_warnings: list[str] = field(default_factory=list)
     created_at: str = field(default_factory=lambda: datetime.datetime.utcnow().isoformat())
 
@@ -138,6 +174,7 @@ class ProcessedDocument:
                     "OCR" if p.extraction_method == "pytesseract_ocr" else "native_text"
                 ),
                 "tables": p.tables,
+                "diagram_text": p.diagram_text,
             }
             for p in self.pages
         ]
@@ -169,6 +206,11 @@ class ProcessedDocument:
             "table_pages": self.metadata.table_pages,
             "image_pages": self.metadata.image_pages,
             "total_chars": self.metadata.total_chars,
+            "ocr_language": self.metadata.ocr_language,
+            "ocr_table_pages": self.metadata.ocr_table_pages,
+            "diagram_pages": self.metadata.diagram_pages,
+            "diagrams_ocr_count": self.metadata.diagrams_ocr_count,
+            "diagram_text_chars": self.metadata.diagram_text_chars,
             "extraction_warnings": self.metadata.extraction_warnings,
             "page_details": [
                 {
@@ -180,6 +222,16 @@ class ProcessedDocument:
                     "ocr_attempted": page.ocr_attempted,
                     "ocr_succeeded": page.ocr_succeeded,
                     "table_detected": bool(page.tables),
+                    "table_source": (
+                        "ocr_layout"
+                        if page.tables and all(t.extraction_method == "ocr_layout" for t in page.tables)
+                        else ("native" if page.tables else None)
+                    ),
+                    "images_detected": len(page.images),
+                    "diagrams_ocr_extracted": sum(
+                        1 for i in page.images if i.extraction_status == ImageStatus.OCR_TEXT_EXTRACTED
+                    ),
+                    "diagram_text_chars": len(page.diagram_text),
                     "extraction_failed": page.status in (PageStatus.FAILED, PageStatus.OCR_FAILED),
                     "extraction_method": (
                         "OCR" if page.extraction_method == "pytesseract_ocr" else "native_text"

@@ -180,11 +180,14 @@ def test_e2e_real_dpr_lifecycle():
     End-to-end verification of the integrated DPR pipeline:
     UPLOAD -> PROCESS -> EXTRACTION -> RULES -> FINDINGS -> RISK -> BASELINE -> AUTHORITY APPROVAL
     """
-    # Locate a real DPR fixture in static uploads
+    # Locate a real DPR fixture in static uploads. Match on the _DPR suffix, not
+    # on "NH48": every upload is prefixed with its project id (PRJ-NH48-...), so
+    # a bare "*NH48*" also matches the KERC order fixture sitting alongside it,
+    # and whichever the filesystem returns first decides whether the test passes.
     static_uploads = Path(__file__).parent / "static" / "dpr_uploads"
-    pdf_files = list(static_uploads.glob("*NH48*.pdf"))
+    pdf_files = sorted(static_uploads.glob("*_DPR.pdf"))
     if not pdf_files:
-        pdf_files = list(static_uploads.glob("*.pdf"))
+        pdf_files = [p for p in sorted(static_uploads.glob("*.pdf")) if "KERC" not in p.name]
     
     assert len(pdf_files) > 0, "No sample PDF found in static uploads"
     sample_pdf = str(pdf_files[0])
