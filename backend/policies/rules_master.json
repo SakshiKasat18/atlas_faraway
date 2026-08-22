@@ -1,0 +1,1052 @@
+{
+  "_meta": {
+    "version": "2.0",
+    "description": "Unified Atlas Assurance Compliance Rule Corpus",
+    "rule_count": 65
+  },
+  "rules": [
+    {
+      "rule_id": "CAG-PLA-FAULTY_TOP",
+      "project_type": "all",
+      "category": "Planning",
+      "title": "Faulty Topographical Survey",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.planning.faulty_topographical_survey",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.planning.faulty_topographical_survey",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Is the topographical survey faulty, inadequate, or missing?"
+    },
+    {
+      "rule_id": "CAG-PLA-UNPLANNED_",
+      "project_type": "all",
+      "category": "Planning",
+      "title": "Unplanned Utility Shifting",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.planning.unplanned_utility_shifting",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.planning.unplanned_utility_shifting",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Are there issues with unbudgeted utility shifting, like water or electrical lines?"
+    },
+    {
+      "rule_id": "CAG-PLA-INADEQUATE",
+      "project_type": "all",
+      "category": "Planning",
+      "title": "Inadequate Soil Testing",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.planning.inadequate_soil_testing",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.planning.inadequate_soil_testing",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Has the geotechnical or soil testing been reported as inadequate or missing?"
+    },
+    {
+      "rule_id": "CAG-PLA-POOR_TRAFF",
+      "project_type": "all",
+      "category": "Planning",
+      "title": "Poor Traffic Forecasting",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.planning.poor_traffic_forecasting",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.planning.poor_traffic_forecasting",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Are the traffic volume projections or forecasting models reported as overly optimistic or flawed?"
+    },
+    {
+      "rule_id": "CAG-PLA-FAILURE_TO",
+      "project_type": "all",
+      "category": "Planning",
+      "title": "Failure To Identify Encroachments",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.planning.failure_to_identify_encroachments",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.planning.failure_to_identify_encroachments",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Did the DPR fail to identify illegal encroachments on the project site?"
+    },
+    {
+      "rule_id": "CAG-PLA-FAULTY_HYD",
+      "project_type": "all",
+      "category": "Planning",
+      "title": "Faulty Hydrological Survey",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.planning.faulty_hydrological_survey",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.planning.faulty_hydrological_survey",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Is there a failure or inadequacy in the hydrological survey regarding flood plains or drainage?"
+    },
+    {
+      "rule_id": "CAG-PLA-IMPROPER_A",
+      "project_type": "all",
+      "category": "Planning",
+      "title": "Improper Alignment Selection",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.planning.improper_alignment_selection",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.planning.improper_alignment_selection",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Was the highway or railway alignment selection contested or found to be improper?"
+    },
+    {
+      "rule_id": "CAG-PLA-OMISSION_O",
+      "project_type": "all",
+      "category": "Planning",
+      "title": "Omission Of Railway Over Bridges",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.planning.omission_of_railway_over_bridges",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.planning.omission_of_railway_over_bridges",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Were Railway Over Bridges (ROBs) or Under Bridges (RUBs) omitted from the initial DPR?"
+    },
+    {
+      "rule_id": "CAG-PLA-UNDERESTIM",
+      "project_type": "all",
+      "category": "Planning",
+      "title": "Underestimated Rehabilitation Plan",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.planning.underestimated_rehabilitation_plan",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.planning.underestimated_rehabilitation_plan",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Is the Resettlement & Rehabilitation (R&R) plan underestimated or inadequately budgeted?"
+    },
+    {
+      "rule_id": "CAG-PLA-FAILURE_TO",
+      "project_type": "all",
+      "category": "Planning",
+      "title": "Failure To Consult Local Bodies",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.planning.failure_to_consult_local_bodies",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.planning.failure_to_consult_local_bodies",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Was there a failure to consult local municipal or panchayat bodies during planning?"
+    },
+    {
+      "rule_id": "CAG-CLE-LAND_ACQUI",
+      "project_type": "all",
+      "category": "Clearances",
+      "title": "Land Acquisition Incomplete",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.clearances.land_acquisition_incomplete",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.clearances.land_acquisition_incomplete",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Is land acquisition incomplete, or are there protests or stays regarding land?"
+    },
+    {
+      "rule_id": "CAG-CLE-MISSING_FO",
+      "project_type": "all",
+      "category": "Clearances",
+      "title": "Missing Forest Clearance",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.clearances.missing_forest_clearance",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.clearances.missing_forest_clearance",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Is the formal forest clearance (Stage I or Stage II) missing or delayed?"
+    },
+    {
+      "rule_id": "CAG-CLE-MISSING_EN",
+      "project_type": "all",
+      "category": "Clearances",
+      "title": "Missing Environmental Clearance",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.clearances.missing_environmental_clearance",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.clearances.missing_environmental_clearance",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Is the environmental clearance or EIA approval missing or contested?"
+    },
+    {
+      "rule_id": "CAG-CLE-DELAYED_WI",
+      "project_type": "all",
+      "category": "Clearances",
+      "title": "Delayed Wildlife Clearance",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.clearances.delayed_wildlife_clearance",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.clearances.delayed_wildlife_clearance",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Is the wildlife clearance from the National Board for Wildlife delayed or denied?"
+    },
+    {
+      "rule_id": "CAG-CLE-COASTAL_RE",
+      "project_type": "all",
+      "category": "Clearances",
+      "title": "Coastal Regulation Zone Violation",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.clearances.coastal_regulation_zone_violation",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.clearances.coastal_regulation_zone_violation",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Is there a violation or delay regarding Coastal Regulation Zone (CRZ) clearances?"
+    },
+    {
+      "rule_id": "CAG-CLE-RIGHT_OF_W",
+      "project_type": "all",
+      "category": "Clearances",
+      "title": "Right Of Way Not Secured",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.clearances.right_of_way_not_secured",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.clearances.right_of_way_not_secured",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Was the Right of Way (RoW) not handed over to the contractor on time?"
+    },
+    {
+      "rule_id": "CAG-CLE-TREE_FELLI",
+      "project_type": "all",
+      "category": "Clearances",
+      "title": "Tree Felling Permission Delayed",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.clearances.tree_felling_permission_delayed",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.clearances.tree_felling_permission_delayed",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Is the permission for tree felling or afforestation delayed by the forest department?"
+    },
+    {
+      "rule_id": "CAG-CLE-MINING_CLE",
+      "project_type": "all",
+      "category": "Clearances",
+      "title": "Mining Clearance For Borrow Earth Missing",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.clearances.mining_clearance_for_borrow_earth_missing",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.clearances.mining_clearance_for_borrow_earth_missing",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Are the mining clearances for borrow earth or aggregates missing?"
+    },
+    {
+      "rule_id": "CAG-CLE-ARCHAEOLOG",
+      "project_type": "all",
+      "category": "Clearances",
+      "title": "Archaeological Survey Objection",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.clearances.archaeological_survey_objection",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.clearances.archaeological_survey_objection",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Are there objections or stop-work orders from the Archaeological Survey of India (ASI)?"
+    },
+    {
+      "rule_id": "CAG-CLE-DEFENSE_LA",
+      "project_type": "all",
+      "category": "Clearances",
+      "title": "Defense Land Transfer Delayed",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.clearances.defense_land_transfer_delayed",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.clearances.defense_land_transfer_delayed",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Is the transfer of Defense or Cantonment land delayed?"
+    },
+    {
+      "rule_id": "CAG-FIN-INELIGIBLE",
+      "project_type": "all",
+      "category": "Financial",
+      "title": "Ineligible Bidder Awarded",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.financial.ineligible_bidder_awarded",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.financial.ineligible_bidder_awarded",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Was an ineligible bidder awarded the contract?"
+    },
+    {
+      "rule_id": "CAG-FIN-CCEA_SCRUT",
+      "project_type": "all",
+      "category": "Financial",
+      "title": "Ccea Scrutiny Bypassed",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.financial.ccea_scrutiny_bypassed",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.financial.ccea_scrutiny_bypassed",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Was Cabinet Committee on Economic Affairs (CCEA) scrutiny bypassed?"
+    },
+    {
+      "rule_id": "CAG-FIN-INFLATION_",
+      "project_type": "all",
+      "category": "Financial",
+      "title": "Inflation Underestimation",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.financial.inflation_underestimation",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.financial.inflation_underestimation",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Did the financial model underestimate inflation or use 10-year-old material cost indices?"
+    },
+    {
+      "rule_id": "CAG-FIN-SINGLE_BID",
+      "project_type": "all",
+      "category": "Financial",
+      "title": "Single Bid Acceptance Violation",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.financial.single_bid_acceptance_violation",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.financial.single_bid_acceptance_violation",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Was a single bid accepted without proper justification or retendering?"
+    },
+    {
+      "rule_id": "CAG-FIN-ABNORMAL_L",
+      "project_type": "all",
+      "category": "Financial",
+      "title": "Abnormal Low Bid Accepted",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.financial.abnormal_low_bid_accepted",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.financial.abnormal_low_bid_accepted",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Was an abnormally low bid accepted leading to project stalling?"
+    },
+    {
+      "rule_id": "CAG-FIN-DEFECTIVE_",
+      "project_type": "all",
+      "category": "Financial",
+      "title": "Defective Bank Guarantee",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.financial.defective_bank_guarantee",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.financial.defective_bank_guarantee",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Did the contractor submit a defective or forged Performance Bank Guarantee?"
+    },
+    {
+      "rule_id": "CAG-FIN-DELAYED_MO",
+      "project_type": "all",
+      "category": "Financial",
+      "title": "Delayed Mobilization Advance Recovery",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.financial.delayed_mobilization_advance_recovery",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.financial.delayed_mobilization_advance_recovery",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Has the recovery of the Mobilization Advance from the contractor been delayed?"
+    },
+    {
+      "rule_id": "CAG-FIN-COST_OVERR",
+      "project_type": "all",
+      "category": "Financial",
+      "title": "Cost Overrun Due To Scope Change",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.financial.cost_overrun_due_to_scope_change",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.financial.cost_overrun_due_to_scope_change",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Are there massive cost overruns due to unauthorized changes in project scope?"
+    },
+    {
+      "rule_id": "CAG-FIN-ESCROW_ACC",
+      "project_type": "all",
+      "category": "Financial",
+      "title": "Escrow Account Mismanagement",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.financial.escrow_account_mismanagement",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.financial.escrow_account_mismanagement",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Is there mismanagement or diversion of funds from the project Escrow Account?"
+    },
+    {
+      "rule_id": "CAG-FIN-FAILURE_TO",
+      "project_type": "all",
+      "category": "Financial",
+      "title": "Failure To Achieve Financial Closure",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.financial.failure_to_achieve_financial_closure",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.financial.failure_to_achieve_financial_closure",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Did the concessionaire fail to achieve Financial Closure within the stipulated time?"
+    },
+    {
+      "rule_id": "CAG-FIN-IRREGULAR_",
+      "project_type": "all",
+      "category": "Financial",
+      "title": "Irregular Grant Of Extension Of Time",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.financial.irregular_grant_of_extension_of_time",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.financial.irregular_grant_of_extension_of_time",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Was an Extension of Time (EoT) granted irregularly without imposing liquidated damages?"
+    },
+    {
+      "rule_id": "CAG-EXE-USE_OF_SUB",
+      "project_type": "all",
+      "category": "Execution",
+      "title": "Use Of Substandard Cement",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.execution.use_of_substandard_cement",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.execution.use_of_substandard_cement",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Is there evidence of the use of substandard cement or failure of concrete cube tests?"
+    },
+    {
+      "rule_id": "CAG-EXE-POOR_BITUM",
+      "project_type": "all",
+      "category": "Execution",
+      "title": "Poor Bitumen Quality",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.execution.poor_bitumen_quality",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.execution.poor_bitumen_quality",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Has the bitumen quality or pavement thickness been found to be substandard?"
+    },
+    {
+      "rule_id": "CAG-EXE-ABSENCE_OF",
+      "project_type": "all",
+      "category": "Execution",
+      "title": "Absence Of Quality Assurance Plan",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.execution.absence_of_quality_assurance_plan",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.execution.absence_of_quality_assurance_plan",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Is the Quality Assurance Plan (QAP) missing or not strictly implemented?"
+    },
+    {
+      "rule_id": "CAG-EXE-UNAUTHORIZ",
+      "project_type": "all",
+      "category": "Execution",
+      "title": "Unauthorized Subcontracting",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.execution.unauthorized_subcontracting",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.execution.unauthorized_subcontracting",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Has the main contractor engaged in unauthorized or illegal subcontracting?"
+    },
+    {
+      "rule_id": "CAG-EXE-FAILURE_TO",
+      "project_type": "all",
+      "category": "Execution",
+      "title": "Failure To Deploy Key Personnel",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.execution.failure_to_deploy_key_personnel",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.execution.failure_to_deploy_key_personnel",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Did the contractor fail to deploy the required Key Personnel (like Project Manager or Quality Engineer)?"
+    },
+    {
+      "rule_id": "CAG-EXE-DELAYED_MI",
+      "project_type": "all",
+      "category": "Execution",
+      "title": "Delayed Milestone Achievement",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.execution.delayed_milestone_achievement",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.execution.delayed_milestone_achievement",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Has the contractor repeatedly failed to achieve the physical milestones on time?"
+    },
+    {
+      "rule_id": "CAG-EXE-INDEPENDEN",
+      "project_type": "all",
+      "category": "Execution",
+      "title": "Independent Engineer Negligence",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.execution.independent_engineer_negligence",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.execution.independent_engineer_negligence",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Is the Independent Engineer (IE) or Authority Engineer (AE) reported as negligent or colluding?"
+    },
+    {
+      "rule_id": "CAG-EXE-FAILURE_TO",
+      "project_type": "all",
+      "category": "Execution",
+      "title": "Failure To Maintain During Dlp",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.execution.failure_to_maintain_during_dlp",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.execution.failure_to_maintain_during_dlp",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Did the contractor fail to rectify defects during the Defect Liability Period (DLP)?"
+    },
+    {
+      "rule_id": "CAG-EXE-IMPROPER_C",
+      "project_type": "all",
+      "category": "Execution",
+      "title": "Improper Curing Of Concrete",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.execution.improper_curing_of_concrete",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.execution.improper_curing_of_concrete",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Are there reports of improper curing of concrete leading to cracks or structural weakness?"
+    },
+    {
+      "rule_id": "CAG-EXE-NON_COMPLI",
+      "project_type": "all",
+      "category": "Execution",
+      "title": "Non Compliance With Safety Norms",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.execution.non_compliance_with_safety_norms",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.execution.non_compliance_with_safety_norms",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Are there severe non-compliances with construction safety norms leading to accidents?"
+    },
+    {
+      "rule_id": "CAG-EXE-USE_OF_REJ",
+      "project_type": "all",
+      "category": "Execution",
+      "title": "Use Of Rejected Materials",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.execution.use_of_rejected_materials",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.execution.use_of_rejected_materials",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Were materials rejected by the engineer later illegally used in construction?"
+    },
+    {
+      "rule_id": "CAG-EXE-FAILURE_TO",
+      "project_type": "all",
+      "category": "Execution",
+      "title": "Failure To Relocate Utilities Safely",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.execution.failure_to_relocate_utilities_safely",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.execution.failure_to_relocate_utilities_safely",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Did utility relocation cause damage to existing pipelines or optical fiber cables?"
+    },
+    {
+      "rule_id": "CAG-EXE-INADEQUATE",
+      "project_type": "all",
+      "category": "Execution",
+      "title": "Inadequate Machinery Deployment",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.execution.inadequate_machinery_deployment",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.execution.inadequate_machinery_deployment",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Did the contractor fail to deploy the required construction machinery and plants?"
+    },
+    {
+      "rule_id": "CAG-OPE-TOLL_MANAG",
+      "project_type": "all",
+      "category": "Operations",
+      "title": "Toll Management System Noncompliant",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.operations.toll_management_system_noncompliant",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.operations.toll_management_system_noncompliant",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Is the toll management system non-compliant or prone to revenue leakage?"
+    },
+    {
+      "rule_id": "CAG-OPE-PREMATURE_",
+      "project_type": "all",
+      "category": "Operations",
+      "title": "Premature Tolling",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.operations.premature_tolling",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.operations.premature_tolling",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Was toll collection started prematurely before the issuance of the Commercial Operation Date (COD)?"
+    },
+    {
+      "rule_id": "CAG-OPE-FAILURE_TO",
+      "project_type": "all",
+      "category": "Operations",
+      "title": "Failure To Construct Toll Plaza",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.operations.failure_to_construct_toll_plaza",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.operations.failure_to_construct_toll_plaza",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Is the construction of the toll plaza delayed or incomplete?"
+    },
+    {
+      "rule_id": "CAG-OPE-NON_MAINTE",
+      "project_type": "all",
+      "category": "Operations",
+      "title": "Non Maintenance Of Ambulances",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.operations.non_maintenance_of_ambulances",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.operations.non_maintenance_of_ambulances",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Are the mandated ambulances, cranes, or patrol vehicles missing or unmaintained?"
+    },
+    {
+      "rule_id": "CAG-OPE-WEIGH_IN_M",
+      "project_type": "all",
+      "category": "Operations",
+      "title": "Weigh In Motion Defective",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.operations.weigh_in_motion_defective",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.operations.weigh_in_motion_defective",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Are the Weigh-in-Motion (WIM) bridges at the toll plaza defective or bypassed?"
+    },
+    {
+      "rule_id": "CAG-OPE-MISSING_HI",
+      "project_type": "all",
+      "category": "Operations",
+      "title": "Missing Highway Lighting",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.operations.missing_highway_lighting",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.operations.missing_highway_lighting",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Is highway lighting or high-mast lighting missing at critical junctions or toll plazas?"
+    },
+    {
+      "rule_id": "CAG-OPE-POOR_ROAD_",
+      "project_type": "all",
+      "category": "Operations",
+      "title": "Poor Road Marking And Signage",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.operations.poor_road_marking_and_signage",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.operations.poor_road_marking_and_signage",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Are road markings, crash barriers, or signages reported as substandard or missing?"
+    },
+    {
+      "rule_id": "CAG-OPE-FAILURE_TO",
+      "project_type": "all",
+      "category": "Operations",
+      "title": "Failure To Maintain Service Roads",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.operations.failure_to_maintain_service_roads",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.operations.failure_to_maintain_service_roads",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Are the adjacent service roads left unmaintained or incomplete?"
+    },
+    {
+      "rule_id": "CAG-OPE-ILLEGAL_ME",
+      "project_type": "all",
+      "category": "Operations",
+      "title": "Illegal Median Openings",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.operations.illegal_median_openings",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.operations.illegal_median_openings",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Are there illegal or unsafe median openings causing accidents?"
+    },
+    {
+      "rule_id": "CAG-OPE-WATERLOGGI",
+      "project_type": "all",
+      "category": "Operations",
+      "title": "Waterlogging In Underpasses",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.operations.waterlogging_in_underpasses",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.operations.waterlogging_in_underpasses",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Is there severe waterlogging reported in underpasses or vehicular underpasses (VUP)?"
+    },
+    {
+      "rule_id": "CAG-LEG-ARBITRATIO",
+      "project_type": "all",
+      "category": "Legal",
+      "title": "Arbitration Losses Due To Delays",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.legal.arbitration_losses_due_to_delays",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.legal.arbitration_losses_due_to_delays",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Has the government lost arbitration cases due to its own delays in handing over land?"
+    },
+    {
+      "rule_id": "CAG-LEG-FAILURE_TO",
+      "project_type": "all",
+      "category": "Legal",
+      "title": "Failure To Terminate Defaulting Contractor",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.legal.failure_to_terminate_defaulting_contractor",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.legal.failure_to_terminate_defaulting_contractor",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Did the authority fail to terminate a heavily defaulting contractor in time?"
+    },
+    {
+      "rule_id": "CAG-LEG-PENDING_CO",
+      "project_type": "all",
+      "category": "Legal",
+      "title": "Pending Court Cases Halting Work",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.legal.pending_court_cases_halting_work",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.legal.pending_court_cases_halting_work",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Are there pending High Court or Supreme Court cases completely halting the work?"
+    },
+    {
+      "rule_id": "CAG-LEG-FORCE_MAJE",
+      "project_type": "all",
+      "category": "Legal",
+      "title": "Force Majeure Misuse",
+      "source_document": "CAG / CVC / MoRTH / MoEFCC Audit Manual",
+      "clause_ref": "violations.legal.force_majeure_misuse",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "violations.violations.legal.force_majeure_misuse",
+        "operator": "==",
+        "value": 0
+      },
+      "remedy_hint": "Ensure audit compliance regarding: Has the contractor misused the Force Majeure clause to escape liabilities?"
+    },
+    {
+      "rule_id": "RD-GEO-001",
+      "project_type": "road",
+      "category": "Geometry",
+      "source_document": "IRC 73:2023",
+      "clause_ref": "Table 2",
+      "severity": "mandatory",
+      "applies_when": {
+        "lanes": 1
+      },
+      "requires": {
+        "field": "carriageway_width_m",
+        "operator": ">=",
+        "value": 3.75
+      },
+      "remedy_hint": "Single-lane carriageway must be at least 3.75 m."
+    },
+    {
+      "rule_id": "RD-GEO-002",
+      "project_type": "road",
+      "category": "Geometry",
+      "source_document": "IRC 73:2023",
+      "clause_ref": "Table 2",
+      "severity": "mandatory",
+      "applies_when": {
+        "lanes": 2
+      },
+      "requires": {
+        "field": "carriageway_width_m",
+        "operator": ">=",
+        "value": 7.0
+      },
+      "remedy_hint": "Two-lane carriageway must be at least 7.0 m."
+    },
+    {
+      "rule_id": "RD-GEO-003",
+      "project_type": "road",
+      "category": "Geometry",
+      "source_document": "IRC 73:2023",
+      "clause_ref": "Table 2",
+      "severity": "mandatory",
+      "applies_when": {
+        "lanes": 4
+      },
+      "requires": {
+        "field": "carriageway_width_m",
+        "operator": ">=",
+        "value": 14.0
+      },
+      "remedy_hint": "Four-lane divided carriageway needs 14.0 m total."
+    },
+    {
+      "rule_id": "RD-PAV-001",
+      "project_type": "road",
+      "category": "Pavement",
+      "source_document": "IRC 37:2019",
+      "clause_ref": "Section 4",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "cbr_test_done",
+        "operator": "==",
+        "value": true
+      },
+      "remedy_hint": "Conduct subgrade CBR testing for pavement design."
+    },
+    {
+      "rule_id": "BR-GEO-001",
+      "project_type": "bridge",
+      "category": "Geometry",
+      "source_document": "IRC 5:2024",
+      "clause_ref": "Section 3",
+      "severity": "mandatory",
+      "applies_when": {
+        "lanes": 2
+      },
+      "requires": {
+        "field": "bridge_carriageway_width_m",
+        "operator": ">=",
+        "value": 7.5
+      },
+      "remedy_hint": "Two-lane bridge carriageway must be at least 7.5 m."
+    },
+    {
+      "rule_id": "BLD-FIRE-001",
+      "project_type": "building",
+      "category": "Fire Safety",
+      "source_document": "NBC 2016 Part 4",
+      "clause_ref": "4.5.2",
+      "severity": "mandatory",
+      "applies_when": {
+        "use": "residential"
+      },
+      "requires": {
+        "field": "staircase_width_m",
+        "operator": ">=",
+        "value": 1.0
+      },
+      "remedy_hint": "Widen the staircase to at least 1.0 m clear width."
+    },
+    {
+      "rule_id": "DR-SEW-001",
+      "project_type": "drainage",
+      "category": "Sewerage",
+      "source_document": "CPHEEO Manual",
+      "clause_ref": "Chapter 3",
+      "severity": "mandatory",
+      "applies_when": {},
+      "requires": {
+        "field": "min_sewer_diameter_mm",
+        "operator": ">=",
+        "value": 150
+      },
+      "remedy_hint": "Minimum sewer diameter is 150 mm."
+    }
+  ]
+}

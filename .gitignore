@@ -1,50 +1,87 @@
-# Node.js
+# ==============================================================================
+# ATLAS ASSURANCE — GITIGNORE
+# ==============================================================================
+
+# Node.js & Next.js
 node_modules/
 dist/
 build/
 .next/
 out/
+.pnp
+.pnp.*
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
 
 # Python
 __pycache__/
 *.py[cod]
 *$py.class
+*.so
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+
+# Virtual Environments
 venv/
 .venv/
 env/
-.env
+ENV/
+backend/venv/
 
-# OS
+# Environment variables & Secrets (NEVER COMMIT REAL SECRETS)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.cert
+
+# Operating System & IDE
 .DS_Store
 Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
 
-# Large models and environments
+# Local SQLite databases & Runtime Logs
+*.db
+*.sqlite
+*.sqlite3
+*.log
+backend.log
+server.log
+
+# Uploaded DPR runtime files (local storage)
+backend/static/dpr_uploads/*
+!backend/static/dpr_uploads/.gitkeep
+
+# Temporary test / generated debug images
+test_output.jpg
+temp_ela.jpg
+backend/temp_ela.jpg
+
+# Chroma vector store cache
+backend/chroma_db/
+chroma_db/
+
+# Large ML data files, models, and external binaries
+backend/cppp_historical_training_data.json
 backend/models/
-backend/venv/
+*.gguf
 external_modules/
-*.pt
+backend/static/scan_*.pdf
+
+# Whitelisted Model Weights and Assets
 !backend/construction_safety.pt
 !backend/yolov8m.pt
 !yolov8n.pt
-!external_modules/leaflet-dashboard/
-!external_modules/xgboost-survival-embeddings/
-
-# Allow environment files for team collaboration
-!.env
-!**/.env
-
-# Build artifacts
-*.jpg
-*.pdf
 !backend/samples/*.jpg
 !backend/samples/*.pdf
-test_output.jpg
-temp_ela.jpg
-
-# Satellite cache — commit JSON + PNG so demo works offline
 !backend/satellite_cache/*.png
 !backend/satellite_cache/*.json
-backend/.env
-backend/chroma_db/
-backend/server.log
-backend/cppp_historical_training_data.json

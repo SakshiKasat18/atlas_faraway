@@ -85,17 +85,43 @@ def _get_projects() -> dict:
 VIOLATION_LABELS = {"NO-Safety Vest", "NO-Hardhat", "NO-Mask", "NO-Gloves", "NO-Goggles", "Fall-Detected"}
 PPE_CONF_THRESHOLD = 0.40
 
-app = FastAPI()
+from api_router import router as core_atlas_router, seed_demo_users
+from database import engine, Base, SessionLocal
+import models
+
+app = FastAPI(title="Atlas Assurance Platform", version="2.0.0")
+
+# Initialize relational tables
+Base.metadata.create_all(bind=engine)
+
+# Seed demo accounts (idempotent — no-op if already seeded)
+_seed_db = SessionLocal()
+try:
+    seed_demo_users(_seed_db)
+finally:
+    _seed_db.close()
+
+# Mount new Atlas Core API
+app.include_router(core_atlas_router, prefix="/api/v1", tags=["Atlas Core"])
+app.include_router(core_atlas_router, tags=["Atlas Core Root"])
 
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 SAT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 app.mount("/sat", StaticFiles(directory=str(SAT_CACHE_DIR)), name="satellite_static")
 
+# Environment-aware CORS configuration
+raw_cors = os.environ.get("CORS_ORIGINS", "*")
+if raw_cors.strip() == "*":
+    cors_origins = ["*"]
+else:
+    cors_origins = [origin.strip() for origin in raw_cors.split(",") if origin.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
+    allow_origins=cors_origins,
+    allow_credentials=True if cors_origins != ["*"] else False,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
     allow_headers=["*"],
 )
 
