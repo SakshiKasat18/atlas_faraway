@@ -779,6 +779,10 @@ def process_and_ingest_dpr(
             "is_valid": True,
             "requires_review": True,
             "baseline_id": None,
+            # No baseline is persisted on this path, but the key is still
+            # present: clients branch on the value, and omitting it turns a
+            # legible "no baseline yet" into a KeyError at the call site.
+            "baseline_version": None,
             "classification": classification,
             "provisional_intelligence": extracted,
             "compliance_findings_count": len(result.get("compliance_findings", [])),
