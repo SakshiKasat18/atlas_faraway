@@ -30,14 +30,16 @@ from __future__ import annotations
 
 import hashlib
 import re
+import statistics
 import time
 import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Optional
 
 from dpr_document import (
     ProcessedDocument, ProcessedPage, DocumentMetadata,
-    NormalizedTable, PageImage, PageStatus,
+    NormalizedTable, PageImage, PageStatus, ImageStatus,
 )
 from dpr_validator import validate_dpr_preflight
 from clearance_validator import validate_clearances_from_pages
@@ -49,6 +51,23 @@ from compliance_corpus import evaluate_project_compliance
 MIN_READABLE_CHARS = 30
 OCR_TRIGGER_CHARS = 30      # pages with fewer chars trigger OCR attempt
 MAX_PAGES_DEFAULT = 1000    # architectural ceiling — not a hard limit
+
+OCR_DPI = 200
+# Requested in order; only those tesseract actually has installed are used.
+# Indian DPRs are commonly bilingual English/Hindi.
+OCR_LANGUAGES_PREFERRED = ("eng", "hin")
+
+# ── OCR table recovery (scanned pages have no text layer for pdfplumber) ──────
+OCR_TABLE_MIN_COLUMNS = 3    # below this it is prose, not a table
+OCR_TABLE_MIN_ROWS = 3       # header + 2 data rows before we call it a table
+OCR_TABLE_GAP_FACTOR = 1.5   # column gap, as a multiple of median glyph height
+
+# ── Diagram / figure OCR ──────────────────────────────────────────────────────
+DIAGRAM_OCR_DPI = 300        # drawings carry small annotation text
+DIAGRAM_MIN_AREA_RATIO = 0.02   # ignore logos, rules, bullets
+DIAGRAM_MAX_AREA_RATIO = 0.90   # at this size it IS the page — page OCR covers it
+DIAGRAM_OCR_MAX_PER_DOC = 60    # bounds worst-case runtime on drawing-heavy DPRs
+DIAGRAM_MIN_TEXT_CHARS = 8      # shorter than this is OCR noise, not a callout
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -130,7 +149,7 @@ def parse_document(pdf_path: str, max_pages: int = MAX_PAGES_DEFAULT) -> Process
                             page=page_num,
                             image_index=img_idx,
                             bbox=(img.get("x0"), img.get("top"), img.get("x1"), img.get("bottom")),
-                            extraction_status="DETECTED",
+                            extraction_status=ImageStatus.DETECTED,
                         ))
                 except Exception:
                     pass
@@ -150,6 +169,8 @@ def parse_document(pdf_path: str, max_pages: int = MAX_PAGES_DEFAULT) -> Process
                     warnings=page_warnings,
                     native_char_count=char_count,
                     ocr_required=char_count < OCR_TRIGGER_CHARS,
+                    page_width=float(p.width or 0),
+                    page_height=float(p.height or 0),
                 )
     except Exception as e:
         warnings.append(f"pdfplumber failed entirely: {e}")
@@ -219,6 +240,9 @@ def parse_document(pdf_path: str, max_pages: int = MAX_PAGES_DEFAULT) -> Process
 
     # ── Pass 3: OCR for still-empty pages (if tesseract + poppler available) ──
     ocr_pages_count = 0
+    ocr_table_pages = 0
+    diagrams_ocr_count = 0
+    ocr_language = "unavailable"
     ocr_available = _check_ocr_available()
     if not ocr_available:
         empty_pages = [pg for pg in pages if pg.char_count < OCR_TRIGGER_CHARS]
@@ -230,12 +254,16 @@ def parse_document(pdf_path: str, max_pages: int = MAX_PAGES_DEFAULT) -> Process
         for pg in empty_pages:
             pg.status = PageStatus.FAILED
             pg.warnings.append("OCR required but unavailable")
+        for pg in pages:
+            for img in pg.images:
+                img.extraction_status = ImageStatus.OCR_UNAVAILABLE
     else:
+        ocr_language = _ocr_language()
         for pg in pages:
             if pg.char_count < OCR_TRIGGER_CHARS:
                 pg.ocr_required = True
                 pg.ocr_attempted = True
-                ocr_text, ocr_conf, ocr_ok = _ocr_page(pdf_path, pg.page)
+                ocr_text, ocr_conf, ocr_ok, ocr_data = _ocr_page(pdf_path, pg.page)
                 if ocr_ok and len(ocr_text.strip()) >= MIN_READABLE_CHARS:
                     pg.text = ocr_text
                     pg.char_count = len(ocr_text.strip())
@@ -244,9 +272,32 @@ def parse_document(pdf_path: str, max_pages: int = MAX_PAGES_DEFAULT) -> Process
                     pg.ocr_confidence = ocr_conf
                     pg.ocr_succeeded = True
                     ocr_pages_count += 1
+
+                    # A scanned page has no text layer, so pdfplumber found no
+                    # tables here. Recover them from the OCR word geometry.
+                    if not pg.tables and ocr_data:
+                        recovered = _tables_from_ocr_data(ocr_data, pg.page)
+                        if recovered:
+                            pg.tables = recovered
+                            ocr_table_pages += 1
                 else:
                     pg.status = PageStatus.OCR_FAILED
                     pg.warnings.append(f"OCR attempted but failed on page {pg.page}")
+
+        missing_langs = _missing_ocr_languages()
+        if missing_langs and ocr_pages_count:
+            warnings.append(
+                f"OCR ran in '{ocr_language}'. Language pack(s) {', '.join(missing_langs)} "
+                f"are not installed, so non-Latin script on scanned pages was not read "
+                f"correctly. Install with: brew install tesseract-lang"
+            )
+
+        # ── Pass 4: OCR embedded figures/diagrams ─────────────────────────────
+        try:
+            diagrams_ocr_count, diagram_warnings = _ocr_diagrams(pdf_path, pages)
+            warnings.extend(diagram_warnings)
+        except Exception as e:
+            warnings.append(f"Diagram OCR pass failed: {e}")
 
     # ── Compile statistics ────────────────────────────────────────────────────
     pages_processed = len(pages)
@@ -255,6 +306,8 @@ def parse_document(pdf_path: str, max_pages: int = MAX_PAGES_DEFAULT) -> Process
     table_pages = sum(1 for pg in pages if pg.tables)
     image_pages = sum(1 for pg in pages if pg.images)
     total_chars = sum(pg.char_count for pg in pages)
+    diagram_pages = sum(1 for pg in pages if pg.diagram_text)
+    diagram_text_chars = sum(len(pg.diagram_text) for pg in pages)
 
     meta = DocumentMetadata(
         file_name=Path(pdf_path).name,
@@ -270,6 +323,11 @@ def parse_document(pdf_path: str, max_pages: int = MAX_PAGES_DEFAULT) -> Process
         image_pages=image_pages,
         total_chars=total_chars,
         processing_time_seconds=round(time.time() - t0, 3),
+        ocr_language=ocr_language,
+        ocr_table_pages=ocr_table_pages,
+        diagram_pages=diagram_pages,
+        diagrams_ocr_count=diagrams_ocr_count,
+        diagram_text_chars=diagram_text_chars,
         extraction_warnings=warnings,
     )
 
@@ -288,22 +346,261 @@ def _check_ocr_available() -> bool:
         return False
 
 
-def _ocr_page(pdf_path: str, page_num: int) -> tuple[str, Optional[float], bool]:
-    """Run OCR on a single page. Returns (text, confidence, success)."""
+@lru_cache(maxsize=1)
+def _ocr_language() -> str:
+    """
+    Tesseract language string, built from what is actually installed.
+
+    Indian DPRs are routinely bilingual, so Devanagari is requested whenever the
+    traineddata is present. Asking for a language tesseract does not have makes
+    it fail outright, hence the availability check rather than a hardcoded
+    "eng+hin". Install the rest with: brew install tesseract-lang
+    """
+    try:
+        import pytesseract
+        available = set(pytesseract.get_languages(config=""))
+    except Exception:
+        return "eng"
+    langs = [code for code in OCR_LANGUAGES_PREFERRED if code in available]
+    return "+".join(langs) if langs else "eng"
+
+
+@lru_cache(maxsize=1)
+def _missing_ocr_languages() -> tuple[str, ...]:
+    """Preferred languages that are NOT installed — reported as a warning."""
+    installed = set(_ocr_language().split("+"))
+    return tuple(code for code in OCR_LANGUAGES_PREFERRED if code not in installed)
+
+
+def _ocr_page(
+    pdf_path: str, page_num: int
+) -> tuple[str, Optional[float], bool, Optional[dict]]:
+    """
+    Run OCR on a single page.
+
+    Returns (text, confidence, success, word_data). `word_data` is the raw
+    tesseract TSV dict — it carries per-word bounding boxes, which is what makes
+    table recovery possible on scanned pages that have no text layer.
+    """
     try:
         from pdf2image import convert_from_path
         import pytesseract
-        imgs = convert_from_path(pdf_path, first_page=page_num, last_page=page_num, dpi=200)
+        imgs = convert_from_path(
+            pdf_path, first_page=page_num, last_page=page_num, dpi=OCR_DPI
+        )
         if not imgs:
-            return "", None, False
+            return "", None, False, None
         img = imgs[0]
-        data = pytesseract.image_to_data(img, output_type=pytesseract.Output.DICT)
-        text = pytesseract.image_to_string(img)
+        lang = _ocr_language()
+        data = pytesseract.image_to_data(img, lang=lang, output_type=pytesseract.Output.DICT)
+        text = pytesseract.image_to_string(img, lang=lang)
         confs = [c for c in data.get("conf", []) if isinstance(c, (int, float)) and c >= 0]
         conf = round(sum(confs) / len(confs) / 100.0, 3) if confs else None
-        return text, conf, True
+        return text, conf, True, data
     except Exception:
-        return "", None, False
+        return "", None, False, None
+
+
+def _tables_from_ocr_data(data: dict, page_num: int) -> list[NormalizedTable]:
+    """
+    Recover tables from a scanned page using OCR word geometry.
+
+    pdfplumber finds nothing on a scanned page because there is no text layer,
+    so a rate schedule or BOQ on such a page used to arrive as flat prose. Here
+    the per-word bounding boxes from tesseract are regrouped into rows, split
+    into cells at wide horizontal gaps, and runs of similarly-shaped lines are
+    emitted as tables.
+
+    Geometry-inferred, so confidence is deliberately low and every table carries
+    a warning — this is a recovery path, not a substitute for a real text layer.
+    """
+    texts = data.get("text") or []
+    words: list[dict[str, Any]] = []
+    for i in range(len(texts)):
+        token = (texts[i] or "").strip()
+        if not token:
+            continue
+        try:
+            if float(data["conf"][i]) < 0:
+                continue
+            left, width = int(data["left"][i]), int(data["width"][i])
+            words.append({
+                "text": token,
+                "left": left,
+                "right": left + width,
+                "top": int(data["top"][i]),
+                "height": int(data["height"][i]),
+                "line": (
+                    int(data["block_num"][i]),
+                    int(data["par_num"][i]),
+                    int(data["line_num"][i]),
+                ),
+            })
+        except (KeyError, IndexError, TypeError, ValueError):
+            continue
+
+    if not words:
+        return []
+
+    median_height = statistics.median(w["height"] for w in words) or 1
+    gap_threshold = max(OCR_TABLE_GAP_FACTOR * median_height, 1.0)
+
+    grouped: dict[tuple, list[dict]] = {}
+    for w in words:
+        grouped.setdefault(w["line"], []).append(w)
+
+    lines = []
+    for line_words in grouped.values():
+        line_words.sort(key=lambda w: w["left"])
+        lines.append({"top": min(w["top"] for w in line_words), "words": line_words})
+    lines.sort(key=lambda ln: ln["top"])
+
+    # Split each line into cells wherever the inter-word gap looks like a column
+    # boundary rather than a word space.
+    rows: list[list[str]] = []
+    for ln in lines:
+        cells: list[str] = []
+        current = [ln["words"][0]]
+        for prev, nxt in zip(ln["words"], ln["words"][1:]):
+            if nxt["left"] - prev["right"] > gap_threshold:
+                cells.append(" ".join(w["text"] for w in current))
+                current = [nxt]
+            else:
+                current.append(nxt)
+        cells.append(" ".join(w["text"] for w in current))
+        rows.append(cells)
+
+    tables: list[NormalizedTable] = []
+
+    def _flush(block: list[list[str]]) -> None:
+        if len(block) < OCR_TABLE_MIN_ROWS:
+            return
+        width = max(len(r) for r in block)
+        if width < OCR_TABLE_MIN_COLUMNS:
+            return
+        padded = [r + [""] * (width - len(r)) for r in block]
+        tables.append(NormalizedTable(
+            page=page_num,
+            table_index=len(tables),
+            headers=padded[0],
+            rows=padded[1:],
+            raw_text="\n".join(" | ".join(r) for r in padded),
+            extraction_method="ocr_layout",
+            confidence=0.5,
+            warnings=[
+                "Table geometry inferred from OCR word positions — verify against the source page."
+            ],
+        ))
+
+    block: list[list[str]] = []
+    for cells in rows:
+        if len(cells) >= OCR_TABLE_MIN_COLUMNS:
+            block.append(cells)
+        else:
+            _flush(block)
+            block = []
+    _flush(block)
+
+    return tables
+
+
+def _ocr_diagrams(pdf_path: str, pages: list[ProcessedPage]) -> tuple[int, list[str]]:
+    """
+    OCR embedded figures — alignment plans, cross-sections, L-sections, charts —
+    and store the recovered text on each PageImage.
+
+    Only genuine sub-page figures are considered. An image covering the whole
+    page IS the page (a scan), and the page OCR pass already read it; re-OCRing
+    it here would double the cost of every scanned DPR for no new text.
+
+    Returns (figures_with_text, warnings).
+    """
+    from pdf2image import convert_from_path
+    import pytesseract
+
+    lang = _ocr_language()
+    budget = DIAGRAM_OCR_MAX_PER_DOC
+    extracted = 0
+    warnings: list[str] = []
+
+    for pg in pages:
+        if not pg.images:
+            continue
+        page_area = (pg.page_width or 0) * (pg.page_height or 0)
+
+        # Classify every image before rendering anything — rendering is the
+        # expensive part and most pages turn out to have no real figure.
+        candidates: list[PageImage] = []
+        for img in pg.images:
+            if page_area <= 0 or not img.bbox or any(v is None for v in img.bbox):
+                img.extraction_status = ImageStatus.DETECTED
+                continue
+            x0, top, x1, bottom = img.bbox
+            ratio = abs((x1 - x0) * (bottom - top)) / page_area
+            img.area_ratio = round(ratio, 4)
+            if ratio >= DIAGRAM_MAX_AREA_RATIO:
+                img.extraction_status = ImageStatus.SKIPPED_PAGE_SCAN
+            elif ratio < DIAGRAM_MIN_AREA_RATIO:
+                img.extraction_status = ImageStatus.SKIPPED_TOO_SMALL
+            else:
+                candidates.append(img)
+
+        if not candidates:
+            continue
+        if budget <= 0:
+            for img in candidates:
+                img.extraction_status = ImageStatus.SKIPPED_BUDGET
+            continue
+
+        try:
+            rendered = convert_from_path(
+                pdf_path, first_page=pg.page, last_page=pg.page, dpi=DIAGRAM_OCR_DPI
+            )
+        except Exception as e:
+            for img in candidates:
+                img.extraction_status = ImageStatus.OCR_FAILED
+            warnings.append(f"Diagram render failed on page {pg.page}: {e}")
+            continue
+
+        if not rendered:
+            for img in candidates:
+                img.extraction_status = ImageStatus.OCR_FAILED
+            continue
+
+        canvas = rendered[0]
+        scale = DIAGRAM_OCR_DPI / 72.0   # pdfplumber bboxes are in PDF points
+        for img in candidates:
+            if budget <= 0:
+                img.extraction_status = ImageStatus.SKIPPED_BUDGET
+                continue
+            budget -= 1
+
+            x0, top, x1, bottom = img.bbox
+            box = (
+                max(0, int(x0 * scale)),
+                max(0, int(top * scale)),
+                min(canvas.width, int(x1 * scale)),
+                min(canvas.height, int(bottom * scale)),
+            )
+            if box[2] - box[0] < 8 or box[3] - box[1] < 8:
+                img.extraction_status = ImageStatus.SKIPPED_TOO_SMALL
+                continue
+
+            try:
+                text = pytesseract.image_to_string(canvas.crop(box), lang=lang) or ""
+            except Exception:
+                img.extraction_status = ImageStatus.OCR_FAILED
+                continue
+
+            cleaned = "\n".join(line.strip() for line in text.splitlines() if line.strip())
+            if len(cleaned) >= DIAGRAM_MIN_TEXT_CHARS:
+                img.ocr_text = cleaned
+                img.extraction_status = ImageStatus.OCR_TEXT_EXTRACTED
+                extracted += 1
+            else:
+                img.extraction_status = ImageStatus.OCR_EMPTY
+
+    return extracted, warnings
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -615,18 +912,197 @@ def _extract_project_identifiers(pages: list[dict]) -> dict[str, Any]:
     }
 
 
+def _weightage_column(headers: list[str]) -> Optional[int]:
+    """
+    Index of the weightage column, or None. Deliberately strict: BOQ tables
+    must not match, or they would be misread as milestone schedules.
+    """
+    for i, h in enumerate(headers):
+        if any(a in h for a in ("weightage", "weight", "physical")):
+            return i
+        if h.strip() in ("%", "pct", "percent", "percentage") or "(%)" in h:
+            return i
+    return None
+
+
+def _amount_to_cr(raw: str, unit_hint: str = "") -> Optional[float]:
+    """
+    Convert an amount cell to crore. `unit_hint` is the column header (or the
+    cell itself) and decides the unit whenever it names one. Failing that the
+    magnitude decides: a milestone value in crore is a small number, a raw
+    rupee figure is a large one.
+    """
+    cleaned = re.sub(r"[^\d.]", "", raw or "")
+    if not cleaned or cleaned == ".":
+        return None
+    try:
+        value = float(cleaned)
+    except ValueError:
+        return None
+
+    hint = (unit_hint or "").lower()
+    if "crore" in hint or re.search(r"\bcr\b", hint):
+        return value
+    if "lakh" in hint or "lac" in hint:
+        return round(value / 100.0, 4)
+    if value >= 1_00_000:
+        return round(value / 1_00_00_000, 4)
+    return value
+
+
+def _parse_milestone_table(
+    table: Any,
+    page_num: Optional[int],
+    total_budget_cr: Optional[float],
+    method: Optional[str],
+) -> list[dict]:
+    """
+    Parse a milestone / payment-schedule table into milestone records.
+
+    A table qualifies only if it names a milestone/stage column or carries a
+    weightage column — otherwise BOQ tables (item / description / amount) would
+    be picked up here as milestones.
+    """
+    headers = [str(h or "").lower().strip() for h in (getattr(table, "headers", None) or [])]
+    rows = getattr(table, "rows", None) or []
+    if not headers or not rows:
+        return []
+
+    def _col(*aliases: str, skip: Optional[int] = None) -> Optional[int]:
+        return next(
+            (i for i, h in enumerate(headers) if i != skip and any(a in h for a in aliases)),
+            None,
+        )
+
+    id_col = _col("milestone", "stage")
+    is_named_milestone_table = id_col is not None
+    if id_col is None:
+        id_col = _col("sr", "s.no", "serial", "no.")
+
+    pct_col = _weightage_column(headers)
+    if not is_named_milestone_table and pct_col is None:
+        return []
+
+    amt_col = _col("amount", "value", "financial", "cost", "payment")
+    if pct_col is None and amt_col is None:
+        return []
+
+    desc_col = _col(
+        "description", "particular", "activity", "work", "event", "milestone", skip=id_col
+    )
+
+    out: list[dict] = []
+    for row_idx, row in enumerate(rows):
+        def cell(idx: Optional[int]) -> str:
+            if idx is None or idx >= len(row):
+                return ""
+            return str(row[idx] or "").strip()
+
+        pct: Optional[float] = None
+        if pct_col is not None:
+            pm = re.search(r"(\d{1,3}(?:\.\d+)?)", cell(pct_col))
+            if pm:
+                try:
+                    parsed = float(pm.group(1))
+                    pct = parsed if 0 < parsed <= 100 else None
+                except ValueError:
+                    pct = None
+
+        val_cr = _amount_to_cr(cell(amt_col), headers[amt_col]) if amt_col is not None else None
+
+        # Repeated header rows and spacer rows carry neither measure.
+        if pct is None and val_cr is None:
+            continue
+
+        id_raw = cell(id_col)
+        num_match = re.search(r"\d+", id_raw)
+        m_num = num_match.group(0) if num_match else str(row_idx + 1)
+
+        if total_budget_cr and pct and val_cr is None:
+            val_cr = round(total_budget_cr * (pct / 100.0), 2)
+        elif total_budget_cr and val_cr and pct is None:
+            pct = round((val_cr / total_budget_cr) * 100.0, 1)
+
+        out.append({
+            "_num": m_num,
+            "name": f"Milestone {m_num}",
+            "description": (cell(desc_col) or id_raw or f"Milestone {m_num}")[:250],
+            "physical_weightage_pct": pct,
+            "financial_value_cr": val_cr,
+            "source_page": page_num,
+            "evidence_snippet": " | ".join(str(c or "") for c in row)[:300],
+            "extraction_method": method,
+        })
+    return out
+
+
+def _parse_milestone_pipe_row(line: str) -> tuple[Optional[str], Optional[float], Optional[float]]:
+    """
+    Parse a milestone row that reached us as pipe-joined text rather than as a
+    NormalizedTable, e.g. "Milestone 1 | Site Mobilisation | 10% | 45.00".
+    Returns (description, weightage_pct, financial_value_cr).
+    """
+    cells = [c.strip() for c in line.split("|")]
+    if len(cells) < 2:
+        return None, None, None
+
+    desc: Optional[str] = None
+    pct: Optional[float] = None
+    val_cr: Optional[float] = None
+
+    for c in cells[1:]:
+        if not c:
+            continue
+        pm = re.fullmatch(r"(\d{1,3}(?:\.\d+)?)\s*%", c)
+        if pm:
+            if pct is None:
+                parsed = float(pm.group(1))
+                pct = parsed if 0 < parsed <= 100 else None
+            continue
+        cm = re.fullmatch(r"(?:rs\.?|inr|₹)?\s*([\d,]+(?:\.\d+)?)\s*(?:cr|crore)?", c, re.IGNORECASE)
+        if cm:
+            if val_cr is None:
+                val_cr = _amount_to_cr(cm.group(1), c)
+            continue
+        if desc is None:
+            desc = c
+
+    return desc, pct, val_cr
+
+
 def _extract_milestones(pages: list[dict], total_budget_cr: Optional[float]) -> list[dict]:
     """
     Extract milestones with correct percentage attribution.
 
-    Fix for Phase 1D bug: percentages must be extracted from milestone-specific
-    context (weightage/weight field adjacent to milestone header), NOT from
-    anywhere in the description.
+    Percentages come from milestone-specific context only — a weightage column,
+    a weightage keyword adjacent to the milestone line, or an inline "(X%)" —
+    never from an arbitrary percentage somewhere in the description.
 
-    A milestone weightage is NULL if no explicit weightage pattern is found
-    adjacent to the milestone declaration line.
+    Three sources are tried, most structured first:
+      1. NormalizedTable milestone / payment-schedule tables
+      2. pipe-joined table rows that reached us as page text
+      3. narrative "Milestone N: ... Physical Weightage: X% - Rs. Y Cr" prose
+
+    A milestone weightage stays NULL if no explicit weightage is found.
     """
     milestones: list[dict] = []
+    seen_nums: set = set()
+
+    def _add(record: dict) -> None:
+        m_num = record.pop("_num")
+        if m_num in seen_nums:
+            return
+        seen_nums.add(m_num)
+        record["sequence_order"] = len(milestones) + 1
+        milestones.append(record)
+
+    # ── Source 1: structured milestone tables (authoritative) ─────────────────
+    for p in pages:
+        for table in (p.get("tables") or []):
+            for record in _parse_milestone_table(
+                table, p.get("page"), total_budget_cr, _source_method(p, table=True)
+            ):
+                _add(record)
 
     # Pattern: "Milestone N: <description> (X%) - Rs. Y Cr"
     # The percentage must be on the SAME line or an explicit weightage line
@@ -651,9 +1127,7 @@ def _extract_milestones(pages: list[dict], total_budget_cr: Optional[float]) -> 
         re.IGNORECASE
     )
 
-    seen_nums: set = set()
-    seq = 1
-
+    # ── Sources 2 & 3: line scan over page text ───────────────────────────────
     for p in pages:
         txt = p.get("text", "")
         pn = p.get("page")
@@ -668,12 +1142,17 @@ def _extract_milestones(pages: list[dict], total_budget_cr: Optional[float]) -> 
             m_num = m.group(1).strip()
             if m_num in seen_nums:
                 continue
-            seen_nums.add(m_num)
 
             full_desc = m.group(2).strip()
 
             # Get 3-line lookahead for weightage context
             lookahead = " ".join(lines[line_idx: min(line_idx + 4, len(lines))])
+
+            # A pipe-joined table row carries its own cells — parse them from
+            # this line alone, never from the lookahead (which spans siblings).
+            pipe_desc = pipe_pct = pipe_val = None
+            if "|" in line_s:
+                pipe_desc, pipe_pct, pipe_val = _parse_milestone_pipe_row(line_s)
 
             # 1. Try explicit weightage keyword
             pct: Optional[float] = None
@@ -695,14 +1174,19 @@ def _extract_milestones(pages: list[dict], total_budget_cr: Optional[float]) -> 
                     except ValueError:
                         pass
 
-            # 3. NO fallback to generic percentage in description — leave null
-            val_cr: Optional[float] = None
-            cm = cr_pattern.search(lookahead)
-            if cm:
-                try:
-                    val_cr = float(cm.group(1).replace(",", ""))
-                except ValueError:
-                    pass
+            # 3. Percentage cell of a pipe-joined table row
+            if pct is None:
+                pct = pipe_pct
+
+            # 4. NO fallback to generic percentage in description — leave null
+            val_cr: Optional[float] = pipe_val
+            if val_cr is None:
+                cm = cr_pattern.search(lookahead)
+                if cm:
+                    try:
+                        val_cr = float(cm.group(1).replace(",", ""))
+                    except ValueError:
+                        pass
 
             # Derive missing from known
             if total_budget_cr and pct and pct > 0 and not val_cr:
@@ -711,18 +1195,21 @@ def _extract_milestones(pages: list[dict], total_budget_cr: Optional[float]) -> 
                 pct = round((val_cr / total_budget_cr) * 100.0, 1)
 
             # Clean description
-            clean_desc = re.sub(r'\(\s*\d+%\s*\)', '', full_desc)
-            clean_desc = re.sub(
-                r'[\-:]\s*(?:rs\.?|inr|₹)?\s*[\d,]+(?:\.\d+)?\s*(?:cr|crore)\b',
-                '', clean_desc, flags=re.I
-            ).strip()
+            if pipe_desc:
+                clean_desc = pipe_desc
+            else:
+                clean_desc = re.sub(r'\(\s*\d+%\s*\)', '', full_desc)
+                clean_desc = re.sub(
+                    r'[\-:]\s*(?:rs\.?|inr|₹)?\s*[\d,]+(?:\.\d+)?\s*(?:cr|crore)\b',
+                    '', clean_desc, flags=re.I
+                ).strip()
 
             # Snippet for provenance
             snippet_start = max(0, line_idx - 0)
             snippet = "\n".join(lines[snippet_start: min(line_idx + 3, len(lines))])[:300]
 
-            milestones.append({
-                "sequence_order": seq,
+            _add({
+                "_num": m_num,
                 "name": f"Milestone {m_num}",
                 "description": (clean_desc[:250] or f"Milestone {m_num}"),
                 "physical_weightage_pct": pct,       # null if not reliably found
@@ -731,7 +1218,6 @@ def _extract_milestones(pages: list[dict], total_budget_cr: Optional[float]) -> 
                 "evidence_snippet": snippet,
                 "extraction_method": _source_method(p),
             })
-            seq += 1
 
     return milestones
 
@@ -773,6 +1259,7 @@ def _extract_boq_items(pages: list[dict]) -> tuple[list[dict], str]:
     for p in search_pages:
         txt = p.get("text", "")
         pn = p.get("page")
+        items_before_tables = len(boq)
 
         # Prefer normalized table cells over reconstructed text when available.
         for table in p.get("tables", []):
@@ -811,6 +1298,11 @@ def _extract_boq_items(pages: list[dict]) -> tuple[list[dict], str]:
                         "unit": cell("unit"),
                         "rate": rate,
                         "amount": amount,
+                        # The header names the currency unit ("Amount (Rs Lakh)"),
+                        # so record an authoritative crore value while we still
+                        # have it — the aggregate check would otherwise have to
+                        # guess the unit from magnitude alone.
+                        "amount_cr": _amount_to_cr(cell("amount"), headers[columns["amount"]]),
                         "source_page": pn,
                         "evidence_snippet": " | ".join(row)[:300],
                         "extraction_method": "table",
@@ -819,7 +1311,15 @@ def _extract_boq_items(pages: list[dict]) -> tuple[list[dict], str]:
                 except (ValueError, IndexError):
                     continue
 
+        # The page text already contains the pipe-joined rendering of every
+        # table on this page, so running the text regexes after a successful
+        # structured pass would re-match the same rows — with different item ids
+        # and descriptions, defeating dedup and inflating the BOQ total.
+        if len(boq) > items_before_tables:
+            continue
+
         # Pipe-delimited rows
+        pipe_items_before = len(boq)
         for m in boq_pipe_regex.finditer(txt):
             boq_page_found = True
             try:
@@ -840,8 +1340,10 @@ def _extract_boq_items(pages: list[dict]) -> tuple[list[dict], str]:
             except ValueError:
                 pass
 
-        # Space/tab-aligned rows (if pipe found nothing)
-        if not boq:
+        # Space/tab-aligned rows (only if the pipe pass found nothing on THIS
+        # page — a global check would disable this path for every later page as
+        # soon as any one page matched the pipe format).
+        if len(boq) == pipe_items_before:
             for m in boq_space_regex.finditer(txt):
                 boq_page_found = True
                 try:
@@ -1164,6 +1666,34 @@ def calculate_deterministic_risk_score(
     }
 
 
+def _boq_total_cr(boq_items: list[dict]) -> tuple[float, str]:
+    """
+    Total the BOQ in crore, and say how the unit was decided.
+
+    Preference order:
+      1. `amount_cr` captured at extraction time from the column header —
+         authoritative, since the header names the unit outright.
+      2. Per-item magnitude. Judging by the TOTAL is wrong: a genuine
+         rupee-denominated BOQ summing to under ₹1 crore used to be read as
+         crore, inflating it by 10^7. Individual line amounts separate the two
+         cases cleanly — a rupee figure is large, a crore figure is small.
+    """
+    if not boq_items:
+        return 0.0, "no_items"
+
+    declared = [b["amount_cr"] for b in boq_items if b.get("amount_cr") is not None]
+    if len(declared) == len(boq_items):
+        return round(sum(declared), 2), "column_header"
+
+    amounts = [float(b.get("amount") or 0.0) for b in boq_items]
+    non_zero = [a for a in amounts if a > 0]
+    if not non_zero:
+        return 0.0, "empty"
+
+    if statistics.median(non_zero) >= 1_00_000:
+        return round(sum(amounts) / 1_00_00_000, 2), "inferred_rupees"
+    return round(sum(amounts), 2), "inferred_crore"
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SUBSYSTEM 4: DETERMINISTIC CONSISTENCY CHECKS
@@ -1224,22 +1754,27 @@ def run_consistency_checks(
                 "reason": f"Variance: {round(diff_pct,2)}%" if not is_reconciled else "",
                 "provenance": [m.get("source_page") for m in milestones if m.get("financial_value_cr") is not None],
             })
+        else:
+            checks.append({
+                "check_name": "Milestone Financial Value Reconciliation",
+                "inputs": f"Sanctioned ₹{sanctioned_budget_cr} Cr; {len(milestones)} milestones but none carry a financial value",
+                "expected": f"₹{sanctioned_budget_cr} Cr (±5%)",
+                "actual": "NOT_CHECKED",
+                "status": "NOT_CHECKED",
+                "reason": "No milestone financial values were reliably extracted.",
+                "provenance": [],
+            })
 
     # 3. BOQ aggregate cost vs budget — ONLY reconcile if BOQ is COMPLETE
     if sanctioned_budget_cr and boq_items:
-        total_boq_raw = sum(b.get("amount", 0.0) for b in boq_items)
-        # BOQ amounts may be in absolute rupees (not Cr) — detect and convert
-        if total_boq_raw > 1_00_00_000:   # > 1 Cr in rupees → convert
-            total_boq_cr = round(total_boq_raw / 1_00_00_000, 2)
-        else:
-            total_boq_cr = round(total_boq_raw, 2)
+        total_boq_cr, _boq_unit_basis = _boq_total_cr(boq_items)
 
         if boq_completeness == "COMPLETE":
             diff_pct = abs(total_boq_cr - sanctioned_budget_cr) / sanctioned_budget_cr * 100.0
             is_reconciled = diff_pct <= 10.0
             checks.append({
                 "check_name": "BOQ Aggregate Cost Verification",
-                "inputs": f"Sanctioned ₹{sanctioned_budget_cr} Cr; {len(boq_items)} BOQ rows",
+                "inputs": f"Sanctioned ₹{sanctioned_budget_cr} Cr; {len(boq_items)} BOQ rows (unit basis: {_boq_unit_basis})",
                 "expected": f"₹{sanctioned_budget_cr} Cr (±10%)",
                 "actual": f"₹{total_boq_cr} Cr",
                 "status": "PASS" if is_reconciled else "FAIL",
