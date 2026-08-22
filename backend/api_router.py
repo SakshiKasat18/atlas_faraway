@@ -38,6 +38,8 @@ from auth import (
 from storage_service import get_storage_service
 from dpr_pipeline import process_dpr_file
 from clearance_validator import CLEARANCE_DEFS
+from change_events import record_change_event
+from evidence_summary import build_evidence_summary
 
 router = APIRouter()
 
@@ -334,6 +336,20 @@ def create_project(
         created_by_user_id=current_user.id,
     )
     db.add(project)
+    record_change_event(
+        db,
+        project_id=project.id,
+        event_type="PROJECT_CREATED",
+        actor=current_user,
+        entity_type="PROJECT",
+        entity_id=project.id,
+        new_state={
+            "name": project.name,
+            "project_type": project.project_type,
+            "client_authority": project.client_authority,
+        },
+        reason="Project registered in Atlas Assurance.",
+    )
     db.commit()
     db.refresh(project)
 
@@ -361,6 +377,56 @@ def get_project_db(project_id: str, db: Session = Depends(get_db)):
         "approved_baseline": next((b for b in baselines if b.is_approved), None),
     }
 
+@router.get("/projects/{project_id}/journey")
+def get_project_journey(
+    project_id: str,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    project = db.query(models.Project).filter(models.Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    events = db.query(models.ChangeEvent).filter(
+        models.ChangeEvent.project_id == project_id
+    ).order_by(models.ChangeEvent.timestamp.asc(), models.ChangeEvent.id.asc()).all()
+
+    return [
+        {
+            "id": event.id,
+            "project_id": event.project_id,
+            "event_type": event.event_type,
+            "entity_type": event.entity_type,
+            "entity_id": event.entity_id,
+            "reference_type": event.reference_type,
+            "reference_id": event.reference_id,
+            "previous_state": event.previous_state,
+            "new_state": event.new_state,
+            "actor_id": event.actor_user_id,
+            "actor": event.actor_name,
+            "actor_role": event.actor_role,
+            "reason": event.reason,
+            "details": event.details,
+            "timestamp": event.timestamp,
+        }
+        for event in events
+    ]
+
+@router.get("/projects/{project_id}/evidence-summary")
+def get_project_evidence_summary(
+    project_id: str,
+    dpr_id: Optional[str] = None,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    project = db.query(models.Project).filter(models.Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    try:
+        return build_evidence_summary(db, project, dpr_id=dpr_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
 @router.delete("/projects/{project_id}", status_code=200)
 def delete_project(
     project_id: str,
@@ -373,6 +439,7 @@ def delete_project(
         raise HTTPException(status_code=404, detail="Project not found")
 
     dprs = db.query(models.DPRDocument).filter(models.DPRDocument.project_id == project_id).all()
+    evidence_artifacts = db.query(models.EvidenceArtifact).filter(models.EvidenceArtifact.project_id == project_id).all()
     log_audit_event(
         db, current_user, "PROJECT_DELETED", "PROJECT", project.id, None,
         {"name": project.name, "dpr_count": len(dprs)},
@@ -387,6 +454,14 @@ def delete_project(
                 path.unlink()
             else:
                 storage.delete_file(dpr.file_path)
+        except Exception:
+            pass
+
+    for evidence in evidence_artifacts:
+        if not evidence.storage_key:
+            continue
+        try:
+            storage.delete_file(evidence.storage_key)
         except Exception:
             pass
 
@@ -441,6 +516,24 @@ async def upload_dpr_document(
         uploaded_by_user_id=current_user.id,
     )
     db.add(dpr_doc)
+    db.flush()
+    record_change_event(
+        db,
+        project_id=project_id,
+        event_type="DPR_SUBMITTED",
+        actor=current_user,
+        entity_type="DPR_DOCUMENT",
+        entity_id=dpr_doc.id,
+        new_state={
+            "validation_status": models.DPRValidationStatus.UPLOADED,
+            "file_name": file.filename,
+            "sha256": sha256,
+        },
+        reason="DPR submitted for validation and baseline extraction.",
+        details={"file_size_bytes": len(contents)},
+        reference_type="DOCUMENT_SHA256",
+        reference_id=sha256,
+    )
     db.commit()
     db.refresh(dpr_doc)
 
@@ -551,6 +644,10 @@ def process_and_ingest_dpr(
         raise HTTPException(status_code=404, detail="DPR document not found")
 
     project = db.query(models.Project).filter(models.Project.id == dpr.project_id).first()
+    previous_dpr_state = {
+        "validation_status": dpr.validation_status,
+        "page_count": dpr.page_count,
+    }
 
     # Execute Canonical Pipeline
     result = process_dpr_file(
@@ -574,6 +671,22 @@ def process_and_ingest_dpr(
             "rejection_reason": classification.get("reason"),
             **doc_stats,
         }
+        record_change_event(
+            db,
+            project_id=dpr.project_id,
+            event_type="DPR_PROCESSED",
+            actor=current_user,
+            entity_type="DPR_DOCUMENT",
+            entity_id=dpr.id,
+            previous_state=previous_dpr_state,
+            new_state={
+                "validation_status": models.DPRValidationStatus.INVALID,
+                "page_count": result["page_count"],
+                "result": "REJECTED",
+            },
+            reason="DPR processing completed with validation rejection.",
+            details={"validation_errors": result["validation_errors"]},
+        )
         db.commit()
         log_audit_event(db, current_user, "DPR_REJECTED", "DPR_DOCUMENT", dpr.id, None, result["validation_errors"], ip=request.client.host if request.client else None)
         return {
@@ -584,13 +697,100 @@ def process_and_ingest_dpr(
             "classification": result.get("classification", {}),
         }
 
+    classification = result.get("classification", {})
+    extracted = result["baseline"]
+    if result.get("classification_requires_review"):
+        dpr.validation_status = models.DPRValidationStatus.REVIEW_REQUIRED
+        doc_stats = result.get("document_stats", {})
+        dpr.validation_details = {
+            "document_type": classification.get("document_type", "UNCERTAIN"),
+            "classification_confidence": classification.get("confidence"),
+            "classification_reason": classification.get("reason"),
+            "review_required": True,
+            "section_coverage": result.get("section_coverage", {}),
+            **doc_stats,
+            "compliance_rules_loaded": result.get("compliance_accounting", {}).get("total_loaded"),
+            "compliance_rules_evaluated": result.get("compliance_accounting", {}).get("evaluated"),
+            "provisional_intelligence": extracted,
+        }
+        db.query(models.ProjectBaseline).filter(
+            models.ProjectBaseline.dpr_document_id == dpr.id,
+            models.ProjectBaseline.is_approved == False,  # noqa: E712
+        ).delete(synchronize_session=False)
+        db.query(models.ComplianceFinding).filter(
+            models.ComplianceFinding.dpr_document_id == dpr.id
+        ).delete(synchronize_session=False)
+        for cf in result.get("compliance_findings", []):
+            db.add(models.ComplianceFinding(
+                project_id=dpr.project_id,
+                dpr_document_id=dpr.id,
+                rule_id=cf.get("rule_id"),
+                category=cf.get("category"),
+                severity=cf.get("severity", "mandatory"),
+                status=cf.get("status"),
+                reason=cf.get("reason"),
+                evidence_text=cf.get("evidence_text"),
+                page_number=cf.get("page_number"),
+                confidence=cf.get("confidence", 1.0),
+                source_document=cf.get("source_document"),
+                clause_ref=cf.get("clause_ref"),
+                remedy_hint=cf.get("remedy_hint"),
+            ))
+        record_change_event(
+            db,
+            project_id=dpr.project_id,
+            event_type="DPR_PROCESSED",
+            actor=current_user,
+            entity_type="DPR_DOCUMENT",
+            entity_id=dpr.id,
+            previous_state=previous_dpr_state,
+            new_state={
+                "validation_status": models.DPRValidationStatus.REVIEW_REQUIRED,
+                "page_count": result["page_count"],
+                "result": "REVIEW_REQUIRED",
+            },
+            reason="DPR extraction completed, but document classification requires authority review.",
+            details={"classification": classification},
+        )
+        record_change_event(
+            db,
+            project_id=dpr.project_id,
+            event_type="CLASSIFICATION_UNCERTAIN",
+            actor=current_user,
+            entity_type="DPR_DOCUMENT",
+            entity_id=dpr.id,
+            new_state={
+                "document_type": classification.get("document_type"),
+                "confidence": classification.get("confidence"),
+                "review_required": True,
+            },
+            reason=classification.get("reason") or "Document classification is uncertain.",
+            details={"provisional_intelligence_available": True},
+        )
+        db.commit()
+        log_audit_event(
+            db, current_user, "DPR_REVIEW_REQUIRED", "DPR_DOCUMENT", dpr.id,
+            previous_dpr_state,
+            {"validation_status": models.DPRValidationStatus.REVIEW_REQUIRED, "classification": classification},
+            ip=request.client.host if request.client else None,
+        )
+        return {
+            "status": "REVIEW_REQUIRED",
+            "is_valid": True,
+            "requires_review": True,
+            "baseline_id": None,
+            "classification": classification,
+            "provisional_intelligence": extracted,
+            "compliance_findings_count": len(result.get("compliance_findings", [])),
+            "warnings": result.get("validation_warnings", []),
+        }
+
     dpr.validation_status = models.DPRValidationStatus.BASELINE_READY
     
     # Baseline Versioning
     existing_baselines = db.query(models.ProjectBaseline).filter(models.ProjectBaseline.project_id == dpr.project_id).all()
     next_version = len(existing_baselines) + 1
 
-    extracted = result["baseline"]
     baseline = models.ProjectBaseline(
         project_id=dpr.project_id,
         dpr_document_id=dpr.id,
@@ -612,12 +812,11 @@ def process_and_ingest_dpr(
         document_classification=result.get("classification", {}),        # Phase 1D1: DPR classifier
     )
     db.add(baseline)
-    db.commit()
+    db.flush()
     db.refresh(baseline)
 
     # Phase 1D1: Populate validation_details on DPRDocument (was always {} before)
     doc_stats = result.get("document_stats", {})
-    classification = result.get("classification", {})
     dpr.validation_details = {
         "document_type": classification.get("document_type", "UNKNOWN"),
         "classification_confidence": classification.get("confidence"),
@@ -665,6 +864,46 @@ def process_and_ingest_dpr(
         )
         db.add(finding)
 
+    record_change_event(
+        db,
+        project_id=dpr.project_id,
+        event_type="DPR_PROCESSED",
+        actor=current_user,
+        entity_type="DPR_DOCUMENT",
+        entity_id=dpr.id,
+        previous_state=previous_dpr_state,
+        new_state={
+            "validation_status": models.DPRValidationStatus.BASELINE_READY,
+            "page_count": result["page_count"],
+            "result": "SUCCESS",
+        },
+        reason="DPR processing completed successfully.",
+        details={
+            "classification": result.get("classification", {}).get("document_type"),
+            "compliance_findings_count": len(result.get("compliance_findings", [])),
+        },
+    )
+    record_change_event(
+        db,
+        project_id=dpr.project_id,
+        event_type="BASELINE_GENERATED",
+        actor=current_user,
+        entity_type="PROJECT_BASELINE",
+        entity_id=baseline.id,
+        new_state={
+            "version_number": next_version,
+            "is_approved": False,
+            "sanctioned_budget_cr": baseline.sanctioned_budget_cr,
+        },
+        reason="Authoritative baseline generated from the processed DPR.",
+        details={
+            "milestones_count": len(extracted.get("milestones", [])),
+            "boq_completeness": baseline.boq_completeness,
+        },
+        reference_type="DPR_DOCUMENT",
+        reference_id=dpr.id,
+    )
+
     db.commit()
 
     log_audit_event(
@@ -676,6 +915,7 @@ def process_and_ingest_dpr(
     return {
         "status": "SUCCESS",
         "is_valid": True,
+        "requires_review": False,
         "baseline_id": baseline.id,
         "baseline_version": next_version,
         "sanctioned_budget_cr": baseline.sanctioned_budget_cr,
@@ -723,6 +963,7 @@ def get_dpr_baseline(dpr_id: str, db: Session = Depends(get_db)):
         "validation_details": (baseline.dpr_document.validation_details if baseline.dpr_document else {}) or {},
         "milestones": [
             {
+                "id": m.id,
                 "sequence": m.sequence_order,
                 "name": m.name,
                 "description": m.description,
@@ -752,6 +993,13 @@ def approve_dpr_baseline(
     if not baseline:
         raise HTTPException(status_code=404, detail="Baseline not found")
 
+    previous_approval_state = {
+        "is_approved": baseline.is_approved,
+        "approved_by_user_id": baseline.approved_by_user_id,
+        "approved_at": baseline.approved_at.isoformat() if baseline.approved_at else None,
+        "approval_notes": baseline.approval_notes,
+    }
+
     # De-approve previous baselines for this project
     db.query(models.ProjectBaseline).filter(
         models.ProjectBaseline.project_id == baseline.project_id,
@@ -767,6 +1015,26 @@ def approve_dpr_baseline(
     project = db.query(models.Project).filter(models.Project.id == baseline.project_id).first()
     if project and baseline.sanctioned_budget_cr:
         project.sanctioned_budget_cr = baseline.sanctioned_budget_cr
+
+    record_change_event(
+        db,
+        project_id=baseline.project_id,
+        event_type="BASELINE_APPROVED",
+        actor=current_user,
+        entity_type="PROJECT_BASELINE",
+        entity_id=baseline.id,
+        previous_state=previous_approval_state,
+        new_state={
+            "is_approved": True,
+            "approved_by_user_id": current_user.id,
+            "approved_at": baseline.approved_at.isoformat(),
+            "approval_notes": req.notes,
+        },
+        reason=req.notes or "Baseline approved by the Project Authority.",
+        reference_type="DPR_DOCUMENT",
+        reference_id=dpr_id,
+        details={"version_number": baseline.version_number},
+    )
 
     db.commit()
 

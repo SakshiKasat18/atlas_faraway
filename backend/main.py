@@ -86,6 +86,7 @@ VIOLATION_LABELS = {"NO-Safety Vest", "NO-Hardhat", "NO-Mask", "NO-Gloves", "NO-
 PPE_CONF_THRESHOLD = 0.40
 
 from api_router import router as core_atlas_router, seed_demo_users
+from assurance_router import router as assurance_router
 from database import engine, Base, SessionLocal
 import models
 
@@ -103,6 +104,7 @@ finally:
 
 # Mount new Atlas Core API
 app.include_router(core_atlas_router, prefix="/api/v1", tags=["Atlas Core"])
+app.include_router(assurance_router, prefix="/api/v1", tags=["Atlas Assurance Workflow"])
 app.include_router(core_atlas_router, tags=["Atlas Core Root"])
 
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
@@ -1513,4 +1515,3 @@ async def api_reset_assurance_history(project_id: str):
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8000)
-

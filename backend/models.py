@@ -11,6 +11,7 @@ Entities:
 - Milestone (Physical weightage, financial value, status)
 - ComplianceFinding (Specific regulatory compliance findings with provenance)
 - AuditLog (Tamper-evident server-generated audit trail)
+- ChangeEvent (Meaningful project-state transitions for the Project Journey)
 """
 
 import datetime
@@ -43,6 +44,7 @@ class DPRValidationStatus(str):
     INVALID = "INVALID"
     PARSED = "PARSED"
     BASELINE_READY = "BASELINE_READY"
+    REVIEW_REQUIRED = "REVIEW_REQUIRED"
     REJECTED = "REJECTED"
 
 class User(Base):
@@ -61,6 +63,7 @@ class User(Base):
     dpr_uploads = relationship("DPRDocument", back_populates="uploader")
     baselines_approved = relationship("ProjectBaseline", back_populates="approver")
     audit_logs = relationship("AuditLog", back_populates="actor")
+    change_events = relationship("ChangeEvent", back_populates="actor")
 
 class Contractor(Base):
     __tablename__ = "contractors"
@@ -99,6 +102,13 @@ class Project(Base):
     baselines = relationship("ProjectBaseline", back_populates="project", cascade="all, delete-orphan")
     milestones = relationship("Milestone", back_populates="project", cascade="all, delete-orphan")
     compliance_findings = relationship("ComplianceFinding", back_populates="project", cascade="all, delete-orphan")
+    change_events = relationship("ChangeEvent", back_populates="project", cascade="all, delete-orphan")
+    assurance_cycles = relationship("AssuranceCycle", back_populates="project", cascade="all, delete-orphan")
+    progress_claims = relationship("ProgressClaim", back_populates="project", cascade="all, delete-orphan")
+    evidence_artifacts = relationship("EvidenceArtifact", back_populates="project", cascade="all, delete-orphan")
+    verification_results = relationship("VerificationResult", back_populates="project", cascade="all, delete-orphan")
+    assurance_findings = relationship("AssuranceFinding", back_populates="project", cascade="all, delete-orphan")
+    governance_decisions = relationship("GovernanceDecision", back_populates="project", cascade="all, delete-orphan")
 
     __table_args__ = (
         Index("idx_projects_type", "project_type"),
@@ -236,7 +246,12 @@ class AuditLog(Base):
     actor_email = Column(String(255), nullable=True)
     actor_role = Column(String(50), nullable=True)
     action = Column(String(100), nullable=False, index=True)
-    timestamp = Column(DateTime, default=datetime.datetime.utcnow, nullable=False, index=True)
+    timestamp = Column(
+        DateTime,
+        default=lambda: datetime.datetime.now(datetime.UTC).replace(tzinfo=None),
+        nullable=False,
+        index=True,
+    )
     object_type = Column(String(100), nullable=False, index=True)
     object_id = Column(String(100), nullable=False, index=True)
     previous_state = Column(JSON, nullable=True)
@@ -245,3 +260,186 @@ class AuditLog(Base):
     ip_address = Column(String(50), nullable=True)
 
     actor = relationship("User", back_populates="audit_logs")
+
+
+class ChangeEvent(Base):
+    """Append-only meaningful project-state transition rendered in Project Journey."""
+    __tablename__ = "change_events"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    project_id = Column(String(50), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    event_type = Column(String(100), nullable=False, index=True)
+    entity_type = Column(String(100), nullable=True)
+    entity_id = Column(String(100), nullable=True)
+    reference_type = Column(String(100), nullable=True)
+    reference_id = Column(String(255), nullable=True)
+    previous_state = Column(JSON, nullable=True)
+    new_state = Column(JSON, nullable=True)
+    actor_user_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    actor_name = Column(String(255), nullable=False)
+    actor_role = Column(String(50), nullable=False)
+    reason = Column(Text, nullable=True)
+    details = Column(JSON, nullable=True)
+    timestamp = Column(DateTime, default=datetime.datetime.utcnow, nullable=False, index=True)
+
+    project = relationship("Project", back_populates="change_events")
+    actor = relationship("User", back_populates="change_events")
+
+    __table_args__ = (
+        Index("idx_change_event_project_time", "project_id", "timestamp"),
+        Index("idx_change_event_entity", "entity_type", "entity_id"),
+    )
+
+
+class AssuranceCycle(Base):
+    __tablename__ = "assurance_cycles"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    project_id = Column(String(50), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    baseline_id = Column(String(36), ForeignKey("project_baselines.id", ondelete="RESTRICT"), nullable=False, index=True)
+    sequence_number = Column(Integer, nullable=False)
+    period_start = Column(Date, nullable=False)
+    period_end = Column(Date, nullable=False)
+    baseline_progress_pct = Column(Float, nullable=False)
+    status = Column(String(50), default="OPEN", nullable=False, index=True)
+    created_by_user_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    started_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
+    closed_at = Column(DateTime, nullable=True)
+    metadata_json = Column(JSON, default=dict, nullable=False)
+
+    project = relationship("Project", back_populates="assurance_cycles")
+    baseline = relationship("ProjectBaseline")
+    creator = relationship("User")
+    claims = relationship("ProgressClaim", back_populates="cycle", cascade="all, delete-orphan")
+    evidence = relationship("EvidenceArtifact", back_populates="cycle", cascade="all, delete-orphan")
+    verifications = relationship("VerificationResult", back_populates="cycle", cascade="all, delete-orphan")
+    findings = relationship("AssuranceFinding", back_populates="cycle", cascade="all, delete-orphan")
+    decisions = relationship("GovernanceDecision", back_populates="cycle", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        UniqueConstraint("project_id", "sequence_number", name="uq_assurance_cycle_project_sequence"),
+        Index("idx_assurance_cycle_project_status", "project_id", "status"),
+    )
+
+
+class ProgressClaim(Base):
+    __tablename__ = "progress_claims"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    project_id = Column(String(50), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    cycle_id = Column(String(36), ForeignKey("assurance_cycles.id", ondelete="CASCADE"), nullable=False, index=True)
+    milestone_id = Column(String(36), ForeignKey("milestones.id", ondelete="SET NULL"), nullable=True)
+    claimed_progress_pct = Column(Float, nullable=False)
+    completed_milestone_ids = Column(JSON, default=list, nullable=False)
+    issues = Column(Text, nullable=True)
+    delays = Column(Text, nullable=True)
+    supporting_information = Column(Text, nullable=True)
+    status = Column(String(50), default="SUBMITTED", nullable=False)
+    submitted_by_user_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    submitted_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
+
+    project = relationship("Project", back_populates="progress_claims")
+    cycle = relationship("AssuranceCycle", back_populates="claims")
+    milestone = relationship("Milestone")
+    submitter = relationship("User")
+    evidence = relationship("EvidenceArtifact", back_populates="claim")
+    verifications = relationship("VerificationResult", back_populates="claim")
+
+    __table_args__ = (UniqueConstraint("cycle_id", name="uq_progress_claim_cycle"),)
+
+
+class EvidenceArtifact(Base):
+    __tablename__ = "evidence_artifacts"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    project_id = Column(String(50), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    cycle_id = Column(String(36), ForeignKey("assurance_cycles.id", ondelete="CASCADE"), nullable=False, index=True)
+    claim_id = Column(String(36), ForeignKey("progress_claims.id", ondelete="SET NULL"), nullable=True, index=True)
+    evidence_type = Column(String(50), nullable=False, index=True)
+    description = Column(Text, nullable=True)
+    observed_progress_pct = Column(Float, nullable=True)
+    storage_key = Column(String(512), nullable=True)
+    file_name = Column(String(255), nullable=True)
+    media_type = Column(String(100), nullable=True)
+    sha256_hash = Column(String(64), nullable=True, index=True)
+    actor_type = Column(String(50), default="USER", nullable=False)
+    submitted_by_user_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    captured_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
+    metadata_json = Column(JSON, default=dict, nullable=False)
+
+    project = relationship("Project", back_populates="evidence_artifacts")
+    cycle = relationship("AssuranceCycle", back_populates="evidence")
+    claim = relationship("ProgressClaim", back_populates="evidence")
+    submitter = relationship("User")
+
+    __table_args__ = (Index("idx_evidence_cycle_type", "cycle_id", "evidence_type"),)
+
+
+class VerificationResult(Base):
+    __tablename__ = "verification_results"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    project_id = Column(String(50), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    cycle_id = Column(String(36), ForeignKey("assurance_cycles.id", ondelete="CASCADE"), nullable=False, index=True)
+    claim_id = Column(String(36), ForeignKey("progress_claims.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
+    status = Column(String(50), nullable=False, index=True)
+    claimed_progress_pct = Column(Float, nullable=False)
+    observed_progress_pct = Column(Float, nullable=True)
+    variance_pct = Column(Float, nullable=True)
+    threshold_pct = Column(Float, nullable=False)
+    confidence = Column(Float, nullable=False)
+    method = Column(String(100), nullable=False)
+    method_version = Column(String(50), nullable=False)
+    summary = Column(Text, nullable=False)
+    evidence_ids = Column(JSON, default=list, nullable=False)
+    completed_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
+
+    project = relationship("Project", back_populates="verification_results")
+    cycle = relationship("AssuranceCycle", back_populates="verifications")
+    claim = relationship("ProgressClaim", back_populates="verifications")
+    finding = relationship("AssuranceFinding", back_populates="verification", uselist=False)
+
+
+class AssuranceFinding(Base):
+    __tablename__ = "assurance_findings"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    project_id = Column(String(50), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    cycle_id = Column(String(36), ForeignKey("assurance_cycles.id", ondelete="CASCADE"), nullable=False, index=True)
+    verification_id = Column(String(36), ForeignKey("verification_results.id", ondelete="CASCADE"), nullable=False, unique=True)
+    finding_type = Column(String(100), nullable=False)
+    title = Column(String(255), nullable=False)
+    summary = Column(Text, nullable=False)
+    severity = Column(String(50), nullable=False)
+    confidence = Column(Float, nullable=False)
+    status = Column(String(50), default="OPEN", nullable=False, index=True)
+    evidence_ids = Column(JSON, default=list, nullable=False)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
+
+    project = relationship("Project", back_populates="assurance_findings")
+    cycle = relationship("AssuranceCycle", back_populates="findings")
+    verification = relationship("VerificationResult", back_populates="finding")
+    decisions = relationship("GovernanceDecision", back_populates="finding", cascade="all, delete-orphan")
+
+
+class GovernanceDecision(Base):
+    __tablename__ = "governance_decisions"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    project_id = Column(String(50), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    cycle_id = Column(String(36), ForeignKey("assurance_cycles.id", ondelete="CASCADE"), nullable=False, index=True)
+    finding_id = Column(String(36), ForeignKey("assurance_findings.id", ondelete="CASCADE"), nullable=False, index=True)
+    decision = Column(String(50), nullable=False)
+    reason = Column(Text, nullable=False)
+    previous_finding_status = Column(String(50), nullable=False)
+    new_finding_status = Column(String(50), nullable=False)
+    actor_user_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
+    metadata_json = Column(JSON, default=dict, nullable=False)
+
+    project = relationship("Project", back_populates="governance_decisions")
+    cycle = relationship("AssuranceCycle", back_populates="decisions")
+    finding = relationship("AssuranceFinding", back_populates="decisions")
+    actor = relationship("User")

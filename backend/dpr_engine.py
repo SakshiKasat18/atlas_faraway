@@ -51,6 +51,7 @@ from compliance_corpus import evaluate_project_compliance
 MIN_READABLE_CHARS = 30
 OCR_TRIGGER_CHARS = 30      # pages with fewer chars trigger OCR attempt
 MAX_PAGES_DEFAULT = 1000    # architectural ceiling — not a hard limit
+MIN_DPR_CLASSIFICATION_CONFIDENCE = 0.70
 
 OCR_DPI = 200
 # Requested in order; only those tesseract actually has installed are used.
@@ -2100,6 +2101,10 @@ def process_dpr_file_v2(
 
     # ── Stage 2: Document Classification ─────────────────────────────────────
     classification = classify_document(doc)
+    classification_requires_review = (
+        classification.get("is_valid_dpr") is not True
+        or float(classification.get("confidence") or 0.0) < MIN_DPR_CLASSIFICATION_CONFIDENCE
+    )
 
     # ── Stage 3: Pre-flight Validation ───────────────────────────────────────
     validation_result = validate_dpr_preflight(legacy_pages, file_name, doc.metadata.file_size_bytes)
@@ -2257,6 +2262,7 @@ def process_dpr_file_v2(
         "validation_errors": [],
         "validation_warnings": validation_result.get("warnings", []),
         "classification": classification,
+        "classification_requires_review": classification_requires_review,
         "document_stats": doc.to_validation_details(),
         "baseline": baseline_payload,
         "compliance_findings": all_findings,

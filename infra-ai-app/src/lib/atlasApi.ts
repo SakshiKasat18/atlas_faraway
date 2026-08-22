@@ -4,7 +4,13 @@
  * All calls target /api/v1/ and inject JWT Bearer tokens as required.
  */
 
-const ATLAS_BASE = (process.env.NEXT_PUBLIC_API_BASE || "http://127.0.0.1:8000") + "/api/v1";
+const ATLAS_ORIGIN = process.env.NEXT_PUBLIC_API_BASE || "http://127.0.0.1:8000";
+const ATLAS_BASE = ATLAS_ORIGIN + "/api/v1";
+
+export function atlasAssetUrl(path: string | null | undefined): string | null {
+  if (!path) return null;
+  return path.startsWith("http") ? path : `${ATLAS_ORIGIN}${path}`;
+}
 
 // ── Token Helpers ─────────────────────────────────────────────────────────────
 
@@ -106,14 +112,15 @@ export type AtlasDprDocument = {
   id: string;
   file_name: string;
   sha256: string;
-  validation_status: "UPLOADED" | "VALIDATED" | "BASELINE_READY" | "APPROVED" | "INVALID";
+  validation_status: "UPLOADED" | "VALIDATED" | "REVIEW_REQUIRED" | "BASELINE_READY" | "APPROVED" | "INVALID";
   page_count: number | null;
   created_at: string;
 };
 
 export type AtlasProcessResult = {
-  status: "SUCCESS" | "REJECTED";
+  status: "SUCCESS" | "REVIEW_REQUIRED" | "REJECTED";
   is_valid: boolean;
+  requires_review?: boolean;
   baseline_id?: string;
   baseline_version?: number;
   sanctioned_budget_cr?: number | null;
@@ -122,6 +129,7 @@ export type AtlasProcessResult = {
   deterministic_checks?: Record<string, unknown>;
   errors?: string[];
   warnings?: string[];
+  provisional_intelligence?: Record<string, unknown>;
   classification?: {
     document_type: string;
     confidence: number;
@@ -130,6 +138,7 @@ export type AtlasProcessResult = {
 };
 
 export type AtlasMilestone = {
+  id: string;
   sequence: number;
   name: string;
   description: string | null;
@@ -263,6 +272,135 @@ export type AtlasAuditLog = {
   ip_address: string | null;
 };
 
+export type AtlasChangeEvent = {
+  id: string;
+  project_id: string;
+  event_type: string;
+  entity_type: string | null;
+  entity_id: string | null;
+  reference_type: string | null;
+  reference_id: string | null;
+  previous_state: Record<string, unknown> | null;
+  new_state: Record<string, unknown> | null;
+  actor_id: string | null;
+  actor: string;
+  actor_role: string;
+  reason: string | null;
+  details: Record<string, unknown> | null;
+  timestamp: string;
+};
+
+export type AtlasEvidenceModule = {
+  state: "AVAILABLE" | "NOT_RUN" | "NOT_LINKED";
+  message: string;
+  data: unknown;
+  provenance: {
+    source: string;
+    linkage: string;
+  } | null;
+};
+
+export type AtlasEvidenceSummary = {
+  project: {
+    id: string;
+    name: string;
+    project_type: string;
+  };
+  selected_dpr_id: string | null;
+  modules: Record<string, AtlasEvidenceModule>;
+};
+
+export type AtlasProgressClaim = {
+  id: string;
+  cycle_id: string;
+  milestone_id: string | null;
+  claimed_progress_pct: number;
+  completed_milestone_ids: string[];
+  issues: string | null;
+  delays: string | null;
+  supporting_information: string | null;
+  status: string;
+  submitted_by: string | null;
+  submitted_at: string;
+};
+
+export type AtlasEvidenceArtifact = {
+  id: string;
+  cycle_id: string;
+  claim_id: string | null;
+  evidence_type: string;
+  description: string | null;
+  observed_progress_pct: number | null;
+  file_name: string | null;
+  media_type: string | null;
+  sha256: string | null;
+  file_url: string | null;
+  actor_type: string;
+  submitted_by: string | null;
+  captured_at: string | null;
+  created_at: string;
+  metadata: Record<string, unknown>;
+};
+
+export type AtlasVerificationResult = {
+  id: string;
+  cycle_id: string;
+  claim_id: string;
+  status: string;
+  claimed_progress_pct: number;
+  observed_progress_pct: number | null;
+  variance_pct: number | null;
+  threshold_pct: number;
+  confidence: number;
+  method: string;
+  method_version: string;
+  summary: string;
+  evidence_ids: string[];
+  completed_at: string;
+};
+
+export type AtlasAssuranceFinding = {
+  id: string;
+  cycle_id: string;
+  verification_id: string;
+  finding_type: string;
+  title: string;
+  summary: string;
+  severity: string;
+  confidence: number;
+  status: string;
+  evidence_ids: string[];
+  created_at: string;
+  updated_at: string;
+  decisions: Array<{
+    id: string;
+    decision: string;
+    reason: string;
+    previous_finding_status: string;
+    new_finding_status: string;
+    actor: string | null;
+    created_at: string;
+  }>;
+};
+
+export type AtlasAssuranceCycle = {
+  id: string;
+  project_id: string;
+  baseline_id: string;
+  sequence_number: number;
+  period_start: string;
+  period_end: string;
+  baseline_progress_pct: number;
+  status: string;
+  started_at: string;
+  closed_at: string | null;
+  created_by: string | null;
+  claim?: AtlasProgressClaim | null;
+  evidence?: AtlasEvidenceArtifact[];
+  verification?: AtlasVerificationResult | null;
+  findings?: AtlasAssuranceFinding[];
+};
+
 // ── Auth API ──────────────────────────────────────────────────────────────────
 
 export async function atlasLogin(email: string, password: string): Promise<AtlasAuthResponse> {
@@ -326,6 +464,82 @@ export async function atlasGetProject(projectId: string): Promise<{
   approved_baseline: AtlasBaseline | null;
 }> {
   return atlasGet(`/projects/${encodeURIComponent(projectId)}`, false);
+}
+
+export async function atlasGetProjectJourney(projectId: string, signal?: AbortSignal): Promise<AtlasChangeEvent[]> {
+  return atlasGet<AtlasChangeEvent[]>(`/projects/${encodeURIComponent(projectId)}/journey`, true, signal);
+}
+
+export async function atlasGetEvidenceSummary(projectId: string, dprId?: string, signal?: AbortSignal): Promise<AtlasEvidenceSummary> {
+  const query = dprId ? `?dpr_id=${encodeURIComponent(dprId)}` : "";
+  return atlasGet<AtlasEvidenceSummary>(`/projects/${encodeURIComponent(projectId)}/evidence-summary${query}`, true, signal);
+}
+
+export async function atlasListAssuranceCycles(projectId: string): Promise<AtlasAssuranceCycle[]> {
+  return atlasGet<AtlasAssuranceCycle[]>(`/projects/${encodeURIComponent(projectId)}/assurance-cycles`, true);
+}
+
+export async function atlasCreateAssuranceCycle(projectId: string, fields: {
+  baseline_id?: string;
+  period_start: string;
+  period_end: string;
+  baseline_progress_pct: number;
+}): Promise<AtlasAssuranceCycle> {
+  return atlasPost<AtlasAssuranceCycle>(`/projects/${encodeURIComponent(projectId)}/assurance-cycles`, fields);
+}
+
+export async function atlasGetAssuranceCycle(cycleId: string): Promise<AtlasAssuranceCycle> {
+  return atlasGet<AtlasAssuranceCycle>(`/assurance-cycles/${encodeURIComponent(cycleId)}`, true);
+}
+
+export async function atlasSubmitProgressClaim(cycleId: string, fields: {
+  claimed_progress_pct: number;
+  milestone_id?: string;
+  completed_milestone_ids?: string[];
+  issues?: string;
+  delays?: string;
+  supporting_information?: string;
+}): Promise<AtlasProgressClaim> {
+  return atlasPost<AtlasProgressClaim>(`/assurance-cycles/${encodeURIComponent(cycleId)}/claims`, fields);
+}
+
+export async function atlasAddEvidence(cycleId: string, fields: {
+  evidence_type: string;
+  description?: string;
+  observed_progress_pct?: number;
+  claim_id?: string;
+  captured_at?: string;
+  file: File;
+}): Promise<AtlasEvidenceArtifact> {
+  const form = new FormData();
+  form.append("evidence_type", fields.evidence_type);
+  if (fields.description) form.append("description", fields.description);
+  if (fields.observed_progress_pct != null) form.append("observed_progress_pct", String(fields.observed_progress_pct));
+  if (fields.claim_id) form.append("claim_id", fields.claim_id);
+  if (fields.captured_at) form.append("captured_at", fields.captured_at);
+  form.append("file", fields.file);
+  const r = await fetch(`${ATLAS_BASE}/assurance-cycles/${encodeURIComponent(cycleId)}/evidence`, { method: "POST", headers: authHeaders(), body: form });
+  if (!r.ok) {
+    const err = await r.json().catch(() => ({ detail: r.statusText }));
+    throw new Error(typeof err.detail === "string" ? err.detail : JSON.stringify(err.detail));
+  }
+  return r.json();
+}
+
+export async function atlasImportSatelliteEvidence(cycleId: string): Promise<AtlasEvidenceArtifact> {
+  return atlasPost<AtlasEvidenceArtifact>(`/assurance-cycles/${encodeURIComponent(cycleId)}/evidence/satellite`, {});
+}
+
+export async function atlasVerifyAssuranceCycle(cycleId: string): Promise<{ verification: AtlasVerificationResult; finding: AtlasAssuranceFinding | null }> {
+  return atlasPost(`/assurance-cycles/${encodeURIComponent(cycleId)}/verify`, {});
+}
+
+export async function atlasDecideFinding(findingId: string, decision: string, reason: string): Promise<{
+  decision: string;
+  finding: AtlasAssuranceFinding;
+  cycle: AtlasAssuranceCycle;
+}> {
+  return atlasPost(`/findings/${encodeURIComponent(findingId)}/decisions`, { decision, reason });
 }
 
 export async function atlasDeleteProject(projectId: string): Promise<{

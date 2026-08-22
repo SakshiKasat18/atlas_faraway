@@ -45,6 +45,17 @@ import {
   atlasApproveBaseline,
   atlasGetComplianceFindings,
   atlasGetAuditLogs,
+  atlasGetProjectJourney,
+  atlasGetEvidenceSummary,
+  atlasAssetUrl,
+  atlasListAssuranceCycles,
+  atlasCreateAssuranceCycle,
+  atlasGetAssuranceCycle,
+  atlasSubmitProgressClaim,
+  atlasAddEvidence,
+  atlasImportSatelliteEvidence,
+  atlasVerifyAssuranceCycle,
+  atlasDecideFinding,
   type AtlasUser,
   type AtlasProject,
   type AtlasDprDocument,
@@ -52,7 +63,15 @@ import {
   type AtlasBaseline,
   type AtlasComplianceFinding,
   type AtlasAuditLog,
+  type AtlasChangeEvent,
+  type AtlasEvidenceSummary,
+  type AtlasEvidenceModule,
+  type AtlasAssuranceCycle,
 } from "@/lib/atlasApi";
+import { SatelliteView } from "@/components/SatelliteView";
+import { SiteGuard } from "@/components/SiteGuard";
+import { TruthLens } from "@/components/TruthLens";
+import { GovernanceEventsProvider } from "@/lib/governanceEvents";
 
 // ── Helpers & Badges ──────────────────────────────────────────────────────────
 
@@ -62,6 +81,7 @@ function humanStatus(status: string): string {
     UPLOADED:       "Uploaded",
     VALIDATED:      "Validated",
     BASELINE_READY: "Baseline Ready",
+    REVIEW_REQUIRED:"Review Required",
     APPROVED:       "Approved",
     INVALID:        "Invalid",
     PARSED:         "Parsed",
@@ -79,6 +99,7 @@ const ROLE_BADGE: Record<string, { bg: string; text: string; border: string }> =
 const STATUS_STYLE: Record<string, string> = {
   UPLOADED:       "bg-[color:var(--surface-2)] text-[color:var(--muted)] border-[color:var(--border)]",
   BASELINE_READY: "bg-blue-500/10 text-blue-400 border-blue-500/30",
+  REVIEW_REQUIRED:"bg-amber-500/10 text-amber-400 border-amber-500/30",
   APPROVED:       "bg-green-500/10 text-green-400 border-green-500/30",
   INVALID:        "bg-red-500/10 text-red-400 border-red-500/30",
   VALIDATED:      "bg-indigo-500/10 text-indigo-400 border-indigo-500/30",
@@ -109,6 +130,8 @@ type Props = {
   user: AtlasUser;
   onLogout: () => void;
 };
+
+type WorkspaceStage = "dpr" | "baseline" | "approval" | "execution" | "evidence" | "verification" | "finding" | "decision" | "journey" | "audit";
 
 function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === "AbortError";
@@ -154,8 +177,23 @@ export function AtlasDashboard({ user, onLogout }: Props) {
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditError, setAuditError] = useState<string | null>(null);
 
+  // State: Project Journey
+  const [journeyEvents, setJourneyEvents] = useState<AtlasChangeEvent[]>([]);
+  const [journeyLoading, setJourneyLoading] = useState(false);
+  const [journeyError, setJourneyError] = useState<string | null>(null);
+
+  // State: Evidence command center
+  const [evidenceSummary, setEvidenceSummary] = useState<AtlasEvidenceSummary | null>(null);
+  const [evidenceLoading, setEvidenceLoading] = useState(false);
+  const [evidenceError, setEvidenceError] = useState<string | null>(null);
+
+  // State: Canonical execution assurance
+  const [assuranceCycle, setAssuranceCycle] = useState<AtlasAssuranceCycle | null>(null);
+  const [assuranceLoading, setAssuranceLoading] = useState(false);
+  const [assuranceError, setAssuranceError] = useState<string | null>(null);
+
   // State: View tab
-  const [activeTab, setActiveTab] = useState<"baseline" | "compliance" | "audit">("baseline");
+  const [activeTab, setActiveTab] = useState<WorkspaceStage>("dpr");
 
   // State: Create project form
   const [newProj, setNewProj] = useState({
@@ -165,6 +203,10 @@ export function AtlasDashboard({ user, onLogout }: Props) {
   });
   const [createProjLoading, setCreateProjLoading] = useState(false);
   const [createProjError, setCreateProjError] = useState<string | null>(null);
+  const [createProjectStep, setCreateProjectStep] = useState<"details" | "dpr">("details");
+  const [createdProject, setCreatedProject] = useState<AtlasProject | null>(null);
+  const [createDprStatus, setCreateDprStatus] = useState<"idle" | "uploading" | "processing" | "ready" | "review" | "error">("idle");
+  const [createDprError, setCreateDprError] = useState<string | null>(null);
 
   // State: UI
   const [dprError, setDprError] = useState<string | null>(null);
@@ -179,6 +221,8 @@ export function AtlasDashboard({ user, onLogout }: Props) {
   const dprListAbortRef = useRef<AbortController | null>(null);
   const baselineAbortRef = useRef<AbortController | null>(null);
   const findingsAbortRef = useRef<AbortController | null>(null);
+  const journeyAbortRef = useRef<AbortController | null>(null);
+  const evidenceAbortRef = useRef<AbortController | null>(null);
 
   // Load projects
   const loadProjects = useCallback(async () => {
@@ -282,6 +326,8 @@ export function AtlasDashboard({ user, onLogout }: Props) {
     dprListAbortRef.current?.abort();
     baselineAbortRef.current?.abort();
     findingsAbortRef.current?.abort();
+    journeyAbortRef.current?.abort();
+    evidenceAbortRef.current?.abort();
     setSelectedProj(p);
     setSelectedDpr(null);
     setDprs([]);
@@ -296,7 +342,13 @@ export function AtlasDashboard({ user, onLogout }: Props) {
     setBaselineError(null);
     setFindingsError(null);
     setActionNotice(null);
-    setActiveTab("baseline");
+    setJourneyEvents([]);
+    setJourneyError(null);
+    setEvidenceSummary(null);
+    setEvidenceError(null);
+    setAssuranceCycle(null);
+    setAssuranceError(null);
+    setActiveTab("dpr");
   };
 
   const selectDpr = (dpr: AtlasDprDocument) => {
@@ -316,16 +368,25 @@ export function AtlasDashboard({ user, onLogout }: Props) {
     setDprError(null);
     try {
       const res = await atlasUploadDpr(projectId, file);
+      setProcessingDpr(true);
+      const result = await atlasProcessDpr(res.dpr_id);
       const refreshed = await atlasListDprs(projectId);
       if (selectedProj.id !== projectId) return;
       setDprs(refreshed);
       const matched = refreshed.find((d) => d.sha256 === res.sha256) || refreshed[0];
       if (matched) {
         selectDpr(matched);
+        setProcessResult(result);
+        if (result.requires_review) {
+          await Promise.all([loadFindings(matched.id), loadEvidence(projectId, matched.id)]);
+        } else if (result.is_valid) {
+          await Promise.all([loadBaseline(matched.id), loadFindings(matched.id)]);
+        }
       }
     } catch (err: unknown) {
       setDprError(err instanceof Error ? err.message : "Upload failed");
     } finally {
+      setProcessingDpr(false);
       setUploadingDpr(false);
     }
   };
@@ -348,7 +409,9 @@ export function AtlasDashboard({ user, onLogout }: Props) {
       setDprs(refreshed);
       const updated = refreshed.find((d) => d.id === dprId);
       if (updated) setSelectedDpr(updated);
-      if (result.is_valid) {
+      if (result.requires_review) {
+        await Promise.all([loadFindings(dprId), loadEvidence(projectId, dprId)]);
+      } else if (result.is_valid) {
         await Promise.all([loadBaseline(dprId), loadFindings(dprId)]);
       }
     } catch (err: unknown) {
@@ -424,6 +487,8 @@ export function AtlasDashboard({ user, onLogout }: Props) {
       baselineAbortRef.current?.abort();
       findingsAbortRef.current?.abort();
       dprListAbortRef.current?.abort();
+      journeyAbortRef.current?.abort();
+      evidenceAbortRef.current?.abort();
       setDeletingProject(null);
       setSelectedProj(null);
       setSelectedDpr(null);
@@ -462,6 +527,121 @@ export function AtlasDashboard({ user, onLogout }: Props) {
     return () => window.clearTimeout(timer);
   }, [activeTab, isAuthority, loadAuditLogs, selectedProj?.id, selectedDpr?.id]);
 
+  const loadJourney = useCallback(async (projectId: string) => {
+    journeyAbortRef.current?.abort();
+    const controller = new AbortController();
+    journeyAbortRef.current = controller;
+    setJourneyLoading(true);
+    setJourneyError(null);
+    try {
+      const events = await atlasGetProjectJourney(projectId, controller.signal);
+      setJourneyEvents(events);
+    } catch (error: unknown) {
+      if (!isAbortError(error)) {
+        setJourneyError(error instanceof Error ? error.message : "Unable to load project journey");
+      }
+    } finally {
+      if (journeyAbortRef.current === controller) setJourneyLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab !== "journey" || !selectedProj) return;
+    const timer = window.setTimeout(() => void loadJourney(selectedProj.id), 0);
+    return () => window.clearTimeout(timer);
+  }, [activeTab, selectedProj, loadJourney]);
+
+  const loadEvidence = useCallback(async (projectId: string, dprId?: string) => {
+    evidenceAbortRef.current?.abort();
+    const controller = new AbortController();
+    evidenceAbortRef.current = controller;
+    setEvidenceLoading(true);
+    setEvidenceError(null);
+    try {
+      const summary = await atlasGetEvidenceSummary(projectId, dprId, controller.signal);
+      setEvidenceSummary(summary);
+    } catch (error: unknown) {
+      if (!isAbortError(error)) {
+        setEvidenceError(error instanceof Error ? error.message : "Unable to load project evidence");
+      }
+    } finally {
+      if (evidenceAbortRef.current === controller) setEvidenceLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!selectedProj) return;
+    const timer = window.setTimeout(() => void loadEvidence(selectedProj.id, selectedDpr?.id), 0);
+    return () => window.clearTimeout(timer);
+  }, [selectedProj, selectedDpr?.id, loadEvidence]);
+
+  const loadAssurance = useCallback(async (projectId: string) => {
+    setAssuranceLoading(true);
+    setAssuranceError(null);
+    try {
+      const cycles = await atlasListAssuranceCycles(projectId);
+      if (!cycles.length) {
+        setAssuranceCycle(null);
+        return;
+      }
+      setAssuranceCycle(await atlasGetAssuranceCycle(cycles[0].id));
+    } catch (error: unknown) {
+      setAssuranceError(error instanceof Error ? error.message : "Unable to load execution assurance");
+    } finally {
+      setAssuranceLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!selectedProj) return;
+    const timer = window.setTimeout(() => void loadAssurance(selectedProj.id), 0);
+    return () => window.clearTimeout(timer);
+  }, [selectedProj, loadAssurance]);
+
+  const refreshAssuranceState = async () => {
+    if (!selectedProj) return;
+    await Promise.all([
+      loadAssurance(selectedProj.id),
+      loadJourney(selectedProj.id),
+      loadEvidence(selectedProj.id, selectedDpr?.id),
+    ]);
+  };
+
+  const createCycle = async (fields: { period_start: string; period_end: string; baseline_progress_pct: number }) => {
+    if (!selectedProj || !baseline) return;
+    await atlasCreateAssuranceCycle(selectedProj.id, { ...fields, baseline_id: baseline.baseline_id });
+    await refreshAssuranceState();
+  };
+
+  const submitClaim = async (fields: { claimed_progress_pct: number; milestone_id?: string; completed_milestone_ids?: string[]; issues?: string; delays?: string; supporting_information?: string }) => {
+    if (!assuranceCycle) return;
+    await atlasSubmitProgressClaim(assuranceCycle.id, fields);
+    await refreshAssuranceState();
+  };
+
+  const addEvidence = async (fields: { evidence_type: string; description?: string; observed_progress_pct?: number; file: File }) => {
+    if (!assuranceCycle) return;
+    await atlasAddEvidence(assuranceCycle.id, { ...fields, claim_id: assuranceCycle.claim?.id });
+    await refreshAssuranceState();
+  };
+
+  const importSatelliteEvidence = async () => {
+    if (!assuranceCycle) return;
+    await atlasImportSatelliteEvidence(assuranceCycle.id);
+    await refreshAssuranceState();
+  };
+
+  const verifyCycle = async () => {
+    if (!assuranceCycle) return;
+    await atlasVerifyAssuranceCycle(assuranceCycle.id);
+    await refreshAssuranceState();
+  };
+
+  const decideFinding = async (findingId: string, decision: string, reason: string) => {
+    await atlasDecideFinding(findingId, decision, reason);
+    await refreshAssuranceState();
+  };
+
   // Create project
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -479,13 +659,10 @@ export function AtlasDashboard({ user, onLogout }: Props) {
         planned_start_date: newProj.planned_start_date || undefined,
         planned_end_date: newProj.planned_end_date || undefined,
       });
-      setShowCreateProj(false);
-      setNewProj({
-        id:"", name:"", client_authority:"", contractor_name:"",
-        project_type:"road", location_name:"", sanctioned_budget_cr:"", planned_start_date:"", planned_end_date:""
-      });
       await loadProjects();
-      setSelectedProj(created);
+      setCreatedProject(created);
+      setCreateProjectStep("dpr");
+      setCreateDprStatus("idle");
     } catch (err: unknown) {
       setCreateProjError(err instanceof Error ? err.message : "Failed to create project");
     } finally {
@@ -493,18 +670,61 @@ export function AtlasDashboard({ user, onLogout }: Props) {
     }
   };
 
-  const roleMeta = ROLE_BADGE[user.role] || ROLE_BADGE.INSPECTOR;
+  const handleCreatedProjectDpr = async (file: File) => {
+    if (!createdProject) return;
+    setCreateDprStatus("uploading");
+    setCreateDprError(null);
+    try {
+      const uploaded = await atlasUploadDpr(createdProject.id, file);
+      setCreateDprStatus("processing");
+      const processed = await atlasProcessDpr(uploaded.dpr_id);
+      if (processed.requires_review) {
+        setCreateDprStatus("review");
+        await loadProjects();
+        return;
+      }
+      if (!processed.is_valid) {
+        throw new Error(processed.errors?.join(" ") || "The DPR was rejected during validation.");
+      }
+      setCreateDprStatus("ready");
+      await loadProjects();
+    } catch (error: unknown) {
+      setCreateDprStatus("error");
+      setCreateDprError(error instanceof Error ? error.message : "DPR upload or processing failed");
+    }
+  };
 
-  // Lifecycle stage derivation
-  const lifecycleStage = useMemo(() => {
-    if (!selectedDpr) return 1; // NO_DPR
-    if (selectedDpr.validation_status === "UPLOADED") return 2; // DPR_INGESTED
-    if (processingDpr) return 3; // PROCESSING
-    if (selectedDpr.validation_status === "INVALID") return 0; // INVALID
-    if (selectedDpr.validation_status === "BASELINE_READY" && !baseline?.is_approved) return 4; // BASELINE_GENERATED / PENDING_REVIEW
-    if (baseline?.is_approved || selectedDpr.validation_status === "APPROVED") return 6; // EXECUTION_READY
-    return 4;
-  }, [selectedDpr, processingDpr, baseline]);
+  const finishCreatedProject = () => {
+    if (createdProject) setSelectedProj(createdProject);
+    setShowCreateProj(false);
+    setCreateProjectStep("details");
+    setCreatedProject(null);
+    setCreateDprStatus("idle");
+    setCreateDprError(null);
+    setNewProj({
+      id:"", name:"", client_authority:"", contractor_name:"",
+      project_type:"road", location_name:"", sanctioned_budget_cr:"", planned_start_date:"", planned_end_date:""
+    });
+  };
+
+  const roleMeta = ROLE_BADGE[user.role] || ROLE_BADGE.INSPECTOR;
+  const cycleAvailable = Boolean(assuranceCycle);
+  const executionEvidenceAvailable = Boolean(assuranceCycle?.evidence?.length);
+  const verificationAvailable = Boolean(assuranceCycle?.claim && assuranceCycle.evidence?.some((item) => item.observed_progress_pct != null));
+  const findingAvailable = Boolean(assuranceCycle?.findings?.length);
+  const decisionAvailable = findingAvailable;
+  const showDocumentRail = activeTab === "dpr" || activeTab === "baseline" || activeTab === "approval";
+  const workflowStages: Array<{ key: Exclude<WorkspaceStage, "audit">; label: string; enabled: boolean; complete: boolean }> = [
+    { key: "dpr", label: "DPR", enabled: true, complete: Boolean(baseline) },
+    { key: "baseline", label: "Baseline", enabled: Boolean(baseline), complete: Boolean(baseline?.is_approved) },
+    { key: "approval", label: "Approval", enabled: Boolean(baseline), complete: Boolean(baseline?.is_approved) },
+    { key: "execution", label: "Execution", enabled: Boolean(baseline?.is_approved), complete: cycleAvailable },
+    { key: "evidence", label: "Evidence", enabled: cycleAvailable, complete: executionEvidenceAvailable },
+    { key: "verification", label: "Verification", enabled: verificationAvailable, complete: Boolean(assuranceCycle?.verification) },
+    { key: "finding", label: "Finding", enabled: findingAvailable, complete: findingAvailable },
+    { key: "decision", label: "Decision", enabled: decisionAvailable, complete: Boolean(assuranceCycle?.findings?.some((finding) => finding.decisions.length)) },
+    { key: "journey", label: "Journey", enabled: true, complete: false },
+  ];
 
   return (
     <div className="flex h-screen overflow-hidden bg-[color:var(--surface)] font-sans antialiased text-[color:var(--foreground)]">
@@ -614,29 +834,18 @@ export function AtlasDashboard({ user, onLogout }: Props) {
 
         {/* Tab switcher (bottom of sidebar) */}
         <div className="border-t border-[color:var(--border)] p-3 space-y-1 bg-[color:var(--surface)]">
-          <button
-            onClick={() => setActiveTab("baseline")}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
-              activeTab === "baseline"
-                ? "bg-[color:var(--primary)]/10 text-[color:var(--primary)]"
-                : "text-[color:var(--muted)] hover:text-[color:var(--foreground)] hover:bg-[color:var(--surface-2)]"
-            }`}
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            Authoritative Baseline
-          </button>
-
-          <button
-            onClick={() => setActiveTab("compliance")}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
-              activeTab === "compliance"
-                ? "bg-[color:var(--primary)]/10 text-[color:var(--primary)]"
-                : "text-[color:var(--muted)] hover:text-[color:var(--foreground)] hover:bg-[color:var(--surface-2)]"
-            }`}
-          >
-            <ClipboardList className="w-3.5 h-3.5" />
-            Compliance Corpus ({findings.length})
-          </button>
+          {([
+            { key: "baseline", label: "Authoritative Baseline", icon: FileSpreadsheet },
+            { key: "execution", label: "Execution", icon: Activity },
+            { key: "evidence", label: "Evidence", icon: Layers },
+            { key: "verification", label: "Verification", icon: Scale },
+            { key: "finding", label: "Findings", icon: AlertTriangle },
+            { key: "journey", label: `Project Journey (${journeyEvents.length})`, icon: Clock },
+          ] as const).map((item) => {
+            const Icon = item.icon;
+            const enabled = workflowStages.find((stage) => stage.key === item.key)?.enabled ?? false;
+            return <button key={item.key} onClick={() => enabled && setActiveTab(item.key)} disabled={!enabled} className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${activeTab === item.key ? "bg-[color:var(--primary)]/10 text-[color:var(--primary)]" : enabled ? "text-[color:var(--muted)] hover:text-[color:var(--foreground)] hover:bg-[color:var(--surface-2)]" : "text-[color:var(--muted)]/40 cursor-not-allowed"}`}><Icon className="w-3.5 h-3.5" />{item.label}</button>;
+          })}
 
           {isAuthority && (
             <button
@@ -709,17 +918,7 @@ export function AtlasDashboard({ user, onLogout }: Props) {
               {/* Lifecycle progression bar */}
               <div className="mt-4 pt-3 border-t border-[color:var(--border)]/60">
                 <div className="flex items-center gap-1 flex-wrap text-[10px]">
-                  <LifecycleStep label="1. DPR Ingestion" active={lifecycleStage >= 2} current={lifecycleStage === 2} />
-                  <span className="text-[color:var(--muted)]">→</span>
-                  <LifecycleStep label="2. Document Intelligence" active={lifecycleStage >= 3} current={lifecycleStage === 3} />
-                  <span className="text-[color:var(--muted)]">→</span>
-                  <LifecycleStep label="3. Baseline Extraction" active={lifecycleStage >= 4} current={lifecycleStage === 4} />
-                  <span className="text-[color:var(--muted)]">→</span>
-                  <LifecycleStep label="4. Compliance & Checks" active={lifecycleStage >= 4} current={lifecycleStage === 4} />
-                  <span className="text-[color:var(--muted)]">→</span>
-                  <LifecycleStep label="5. Authority Review" active={lifecycleStage >= 4} current={lifecycleStage === 4 && !baseline?.is_approved} />
-                  <span className="text-[color:var(--muted)]">→</span>
-                  <LifecycleStep label="6. Execution Ready" active={lifecycleStage === 6} current={lifecycleStage === 6} />
+                  {workflowStages.map((stage, index) => <div key={stage.key} className="flex items-center gap-1">{index > 0 && <span className="text-[color:var(--muted)]">→</span>}<WorkflowLifecycleStep index={index + 1} label={stage.label} enabled={stage.enabled} complete={stage.complete} current={activeTab === stage.key} onClick={() => setActiveTab(stage.key)} /></div>)}
                 </div>
               </div>
             </header>
@@ -728,6 +927,7 @@ export function AtlasDashboard({ user, onLogout }: Props) {
             <div className="flex-1 flex overflow-hidden">
 
               {/* Left Column: DPR Document Ingestion & List */}
+              {showDocumentRail && (
               <div className="w-80 border-r border-[color:var(--border)] flex flex-col bg-[color:var(--surface-2)]/30 shrink-0">
                 <div className="px-4 py-3 border-b border-[color:var(--border)] flex items-center justify-between">
                   <p className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">
@@ -758,7 +958,7 @@ export function AtlasDashboard({ user, onLogout }: Props) {
                           : "border-[color:var(--primary)]/40 hover:border-[color:var(--primary)] bg-[color:var(--primary)]/5 hover:bg-[color:var(--primary)]/10"
                       }`}>
                         {uploadingDpr ? (
-                          <><Loader2 className="w-4 h-4 animate-spin text-[color:var(--primary)]" /><p className="text-[11px] font-medium text-[color:var(--muted)]">Uploading…</p></>
+                          <><Loader2 className="w-4 h-4 animate-spin text-[color:var(--primary)]" /><p className="text-[11px] font-medium text-[color:var(--muted)]">{processingDpr ? "Processing DPR intelligence…" : "Uploading…"}</p></>
                         ) : (
                           <><Upload className="w-4 h-4 text-[color:var(--primary)]" /><p className="text-[11px] font-bold text-[color:var(--foreground)]">Upload DPR PDF</p></>
                         )}
@@ -830,11 +1030,40 @@ export function AtlasDashboard({ user, onLogout }: Props) {
                   ))}
                 </div>
               </div>
+              )}
 
               {/* Right Column: Main DPR Intelligence & Baseline View */}
               <div className="flex-1 overflow-y-auto scroll-thin p-8 space-y-6 max-w-5xl">
 
-                {!selectedDpr ? (
+                {activeTab === "execution" ? (
+                  <ExecutionWorkspace cycle={assuranceCycle} baseline={baseline} loading={assuranceLoading} error={assuranceError} role={user.role} onCreateCycle={createCycle} onSubmitClaim={submitClaim} />
+                ) : activeTab === "evidence" ? (
+                  <EvidenceWorkspace
+                    summary={evidenceSummary}
+                    cycle={assuranceCycle}
+                    role={user.role}
+                    loading={evidenceLoading}
+                    error={evidenceError}
+                    onRefresh={() => loadEvidence(selectedProj.id, selectedDpr?.id)}
+                    onAddEvidence={addEvidence}
+                    onImportSatellite={importSatelliteEvidence}
+                  />
+                ) : activeTab === "verification" ? (
+                  <VerificationWorkspace cycle={assuranceCycle} onVerify={verifyCycle} />
+                ) : activeTab === "finding" ? (
+                  <FindingWorkspace cycle={assuranceCycle} />
+                ) : activeTab === "decision" ? (
+                  <DecisionWorkspace cycle={assuranceCycle} role={user.role} onDecision={decideFinding} />
+                ) : activeTab === "journey" ? (
+                  <ProjectJourneyView
+                    events={journeyEvents}
+                    loading={journeyLoading}
+                    error={journeyError}
+                    onRefresh={() => loadJourney(selectedProj.id)}
+                  />
+                ) : activeTab === "audit" && isAuthority ? (
+                  <AuditLogView logs={auditLogs} loading={auditLoading} error={auditError} onRefresh={loadAuditLogs} />
+                ) : !selectedDpr ? (
                   <div className="flex flex-col items-center justify-center py-20 text-center">
                     <FileText className="w-12 h-12 text-[color:var(--muted)]/30 mb-4" />
                     <h3 className="text-sm font-bold text-[color:var(--foreground)]">No DPR Selected</h3>
@@ -844,6 +1073,8 @@ export function AtlasDashboard({ user, onLogout }: Props) {
                   </div>
                 ) : (
                   <>
+                    {activeTab === "dpr" && (
+                    <>
                     {/* Document Intelligence Card */}
                     <div className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] shadow-sm overflow-hidden">
                       <div className="px-5 py-3 border-b border-[color:var(--border)] bg-[color:var(--surface-2)]/60 flex items-center justify-between">
@@ -895,11 +1126,11 @@ export function AtlasDashboard({ user, onLogout }: Props) {
                     {/* Process result notification if newly executed */}
                     {processResult && (
                       <div className={`rounded-2xl border p-4 ${
-                        processResult.is_valid ? "bg-green-500/10 border-green-500/30 text-green-400" : "bg-red-500/10 border-red-500/30 text-red-400"
+                        processResult.requires_review ? "bg-amber-500/10 border-amber-500/30 text-amber-400" : processResult.is_valid ? "bg-green-500/10 border-green-500/30 text-green-400" : "bg-red-500/10 border-red-500/30 text-red-400"
                       }`}>
                         <div className="flex items-center gap-2 font-bold text-xs">
-                          {processResult.is_valid ? <CheckCircle2 className="w-4 h-4" /> : <XCircle className="w-4 h-4" />}
-                          {processResult.is_valid ? "DPR Successfully Processed — Structured Baseline Extracted" : "DPR Validation Failed"}
+                          {processResult.requires_review ? <AlertTriangle className="w-4 h-4" /> : processResult.is_valid ? <CheckCircle2 className="w-4 h-4" /> : <XCircle className="w-4 h-4" />}
+                          {processResult.requires_review ? "Classification Uncertain — Provisional Intelligence Requires Review" : processResult.is_valid ? "DPR Successfully Processed — Draft Baseline Generated" : "DPR Validation Failed"}
                         </div>
                         {processResult.classification && (
                           <p className="text-[11px] text-[color:var(--muted)] mt-1">
@@ -907,6 +1138,17 @@ export function AtlasDashboard({ user, onLogout }: Props) {
                           </p>
                         )}
                       </div>
+                    )}
+                    <DprIntelligenceSummary baseline={baseline} provisional={recordValue(recordData(evidenceSummary?.modules.document).provisional_intelligence)} reviewRequired={selectedDpr.validation_status === "REVIEW_REQUIRED"} loading={baselineLoading || evidenceLoading} />
+                    <ComplianceCorpusView
+                      key={selectedDpr.id}
+                      findings={findings}
+                      loading={findingsLoading}
+                      accounting={baseline?.compliance_accounting}
+                      error={findingsError}
+                      onRetry={() => loadFindings(selectedDpr.id)}
+                    />
+                    </>
                     )}
 
                     {/* ── Main Baseline View ── */}
@@ -948,21 +1190,8 @@ export function AtlasDashboard({ user, onLogout }: Props) {
                       </>
                     )}
 
-                    {/* ── Compliance Findings Tab ── */}
-                    {activeTab === "compliance" && (
-                      <ComplianceCorpusView
-                        key={selectedDpr.id}
-                        findings={findings}
-                        loading={findingsLoading}
-                        accounting={baseline?.compliance_accounting}
-                        error={findingsError}
-                        onRetry={() => loadFindings(selectedDpr.id)}
-                      />
-                    )}
-
-                    {/* ── Audit Logs Tab (Authority Only) ── */}
-                    {activeTab === "audit" && isAuthority && (
-                      <AuditLogView logs={auditLogs} loading={auditLoading} error={auditError} onRefresh={loadAuditLogs} />
+                    {activeTab === "approval" && (
+                      <ApprovalWorkspace baseline={baseline} loading={baselineLoading} isAuthority={isAuthority} onApprove={() => setShowApproveConfirm(true)} />
                     )}
                   </>
                 )}
@@ -1036,11 +1265,12 @@ export function AtlasDashboard({ user, onLogout }: Props) {
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
           <div className="bg-[color:var(--surface)] border border-[color:var(--border)] rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
             <div className="bg-[color:var(--surface-2)] px-6 py-4 border-b border-[color:var(--border)] flex items-center justify-between">
-              <h3 className="font-bold text-sm">Create New Infrastructure Project</h3>
-              <button onClick={() => { setShowCreateProj(false); setCreateProjError(null); }} className="text-[color:var(--muted)] hover:text-[color:var(--foreground)]">
+              <div><h3 className="font-bold text-sm">{createProjectStep === "details" ? "Create New Infrastructure Project" : "Upload Project DPR"}</h3><p className="text-[10px] text-[color:var(--muted)] mt-0.5">Step {createProjectStep === "details" ? "1 of 2 · Project details" : "2 of 2 · DPR intelligence"}</p></div>
+              <button onClick={() => { if (createProjectStep === "dpr") finishCreatedProject(); else { setShowCreateProj(false); setCreateProjError(null); } }} className="text-[color:var(--muted)] hover:text-[color:var(--foreground)]">
                 <XCircle className="w-4 h-4" />
               </button>
             </div>
+            {createProjectStep === "details" ? (
             <form onSubmit={handleCreateProject} className="p-6 space-y-4 max-h-[80vh] overflow-y-auto scroll-thin">
               <div className="grid grid-cols-2 gap-3">
                 <Field label="Project ID *" placeholder="Project identifier" value={newProj.id} onChange={(v) => setNewProj({ ...newProj, id: v })} required />
@@ -1071,10 +1301,43 @@ export function AtlasDashboard({ user, onLogout }: Props) {
                 <button type="submit" disabled={createProjLoading}
                   className="flex-1 px-4 py-2 bg-[color:var(--primary)] text-black rounded-xl text-xs font-bold flex items-center justify-center gap-2 hover:bg-[color:var(--primary-hover)] transition-colors">
                   {createProjLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
-                  Register Project
+                  Create Project & Continue
                 </button>
               </div>
             </form>
+            ) : (
+              <div className="p-6 space-y-5">
+                <div className="rounded-xl border border-[color:var(--border)] bg-[color:var(--surface-2)] p-3">
+                  <p className="text-xs font-bold">{createdProject?.name}</p>
+                  <p className="text-[10px] font-mono text-[color:var(--muted)] mt-1">{createdProject?.id}</p>
+                </div>
+
+                {createDprStatus === "idle" || createDprStatus === "error" ? (
+                  <label className="block cursor-pointer">
+                    <input type="file" accept="application/pdf" className="hidden" onChange={(event) => event.target.files?.[0] && handleCreatedProjectDpr(event.target.files[0])} />
+                    <div className="rounded-2xl border border-dashed border-[color:var(--primary)]/50 bg-[color:var(--primary)]/5 p-8 text-center hover:bg-[color:var(--primary)]/10 transition-colors">
+                      <Upload className="w-7 h-7 text-[color:var(--primary)] mx-auto" />
+                      <p className="text-sm font-bold mt-3">Upload DPR PDF</p>
+                      <p className="text-[10px] text-[color:var(--muted)] mt-1">Upload starts immediately. Atlas will process, extract and validate the DPR automatically.</p>
+                    </div>
+                  </label>
+                ) : (
+                  <div className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface-2)] p-5 space-y-3">
+                    <ProcessingStep label="Uploading DPR" complete={createDprStatus !== "uploading"} active={createDprStatus === "uploading"} />
+                    <ProcessingStep label="Extracting document intelligence" complete={createDprStatus === "ready"} active={createDprStatus === "processing"} />
+                    <ProcessingStep label="Validating and generating baseline" complete={createDprStatus === "ready"} active={createDprStatus === "processing"} />
+                    <ProcessingStep label={createDprStatus === "review" ? "Classification Review Required" : "Baseline Ready"} complete={createDprStatus === "ready" || createDprStatus === "review"} active={false} warning={createDprStatus === "review"} />
+                  </div>
+                )}
+
+                {createDprError && <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-xs text-red-400">{createDprError}</div>}
+
+                <div className="flex gap-3 pt-2 border-t border-[color:var(--border)]">
+                  <button onClick={finishCreatedProject} disabled={createDprStatus === "uploading" || createDprStatus === "processing"} className="flex-1 px-4 py-2.5 border border-[color:var(--border)] text-[color:var(--muted)] rounded-xl text-xs font-semibold disabled:opacity-50">{createDprStatus === "ready" || createDprStatus === "review" ? "Open Project Workspace" : "Finish Later"}</button>
+                  {(createDprStatus === "ready" || createDprStatus === "review") && <button onClick={finishCreatedProject} className="flex-1 px-4 py-2.5 bg-[color:var(--primary)] text-black rounded-xl text-xs font-bold">View DPR Intelligence</button>}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1838,20 +2101,335 @@ function AuditLogView({ logs, loading, error, onRefresh }: { logs: AtlasAuditLog
   );
 }
 
+function DprIntelligenceSummary({ baseline, provisional, reviewRequired, loading }: { baseline: AtlasBaseline | null; provisional: Record<string, unknown>; reviewRequired: boolean; loading: boolean }) {
+  if (loading) return <div className="p-6 text-xs text-[color:var(--muted)] flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Extracting and validating DPR intelligence…</div>;
+  if (reviewRequired && Object.keys(provisional).length > 0) {
+    const technical = recordValue(provisional.technical_specifications);
+    const milestones = arrayValue(provisional.milestones);
+    const boq = arrayValue(provisional.boq_items);
+    return <section className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-5 space-y-5"><div className="flex items-start gap-3"><AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" /><div><h3 className="text-xs font-bold uppercase tracking-widest text-amber-400">Provisional Document Intelligence</h3><p className="text-[10px] text-[color:var(--muted)] mt-1">Classification is uncertain. Extracted values are unverified and no project baseline has been generated.</p></div></div><div className="grid grid-cols-2 md:grid-cols-4 gap-2"><EvidenceMetric label="Project" value={provisional.project_name} /><EvidenceMetric label="Budget" value={provisional.sanctioned_budget_cr != null ? `₹${provisional.sanctioned_budget_cr} Cr` : null} /><EvidenceMetric label="Duration" value={provisional.duration_months != null ? `${provisional.duration_months} months` : null} /><EvidenceMetric label="BOQ" value={provisional.boq_completeness} /><EvidenceMetric label="Milestones" value={milestones.length} /><EvidenceMetric label="BOQ lines" value={boq.length} /><EvidenceMetric label="Start" value={provisional.start_date} /><EvidenceMetric label="End" value={provisional.end_date} /></div><div><p className="text-[10px] uppercase font-bold text-[color:var(--muted)]">Provisional technical facts</p><div className="mt-2 flex flex-wrap gap-1.5">{Object.entries(technical).map(([key, value]) => <span key={key} className="px-2 py-1 rounded-lg border border-amber-500/20 bg-[color:var(--surface)] text-[10px]">{key.replace(/_/g, " ")}: <strong>{displayValue(value)}</strong></span>)}</div></div></section>;
+  }
+  if (!baseline) return <div className="rounded-2xl border border-[color:var(--border)] p-6 text-xs text-[color:var(--muted)]">Baseline preview will appear after DPR processing completes.</div>;
+  const checks = Array.isArray(baseline.deterministic_checks.checks) ? baseline.deterministic_checks.checks.map(recordValue) : [];
+  return <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5 space-y-5"><div><h3 className="text-xs font-bold uppercase tracking-widest">Document Intelligence</h3><p className="text-[10px] text-[color:var(--muted)] mt-1">Extracted project promise before authority approval</p></div><div className="grid grid-cols-2 md:grid-cols-4 gap-2"><EvidenceMetric label="Scope / Project" value={baseline.project_name} /><EvidenceMetric label="Cost" value={baseline.sanctioned_budget_cr != null ? `₹${baseline.sanctioned_budget_cr} Cr` : null} /><EvidenceMetric label="Timeline" value={baseline.duration_months != null ? `${baseline.duration_months} months` : null} /><EvidenceMetric label="BOQ" value={baseline.boq_completeness} /><EvidenceMetric label="Milestones" value={baseline.milestones.length} /><EvidenceMetric label="BOQ lines" value={baseline.boq_items.length} /><EvidenceMetric label="Start" value={baseline.start_date} /><EvidenceMetric label="End" value={baseline.end_date} /></div><div><p className="text-[10px] uppercase font-bold text-[color:var(--muted)]">Specifications and materials</p><div className="mt-2 flex flex-wrap gap-1.5">{Object.entries(baseline.technical_specifications).map(([key, value]) => <span key={key} className="px-2 py-1 rounded-lg border border-[color:var(--border)] bg-[color:var(--surface-2)] text-[10px]">{key.replace(/_/g, " ")}: <strong>{displayValue(value)}</strong></span>)}</div></div><div><p className="text-[10px] uppercase font-bold text-[color:var(--muted)]">Validation and reconciliation</p><div className="mt-2 space-y-2">{checks.length ? checks.map((check, index) => <div key={index} className="p-2.5 rounded-lg border border-[color:var(--border)] bg-[color:var(--surface-2)]"><div className="flex justify-between gap-3"><span className="text-[10px] font-bold">{displayValue(check.check_name)}</span><span className="text-[9px] font-mono">{displayValue(check.status)}</span></div><p className="text-[10px] text-[color:var(--muted)] mt-1">{displayValue(check.reason)}</p></div>) : <p className="text-[10px] text-[color:var(--muted)]">No deterministic checks were returned.</p>}</div></div></section>;
+}
+
+function ApprovalWorkspace({ baseline, loading, isAuthority, onApprove }: { baseline: AtlasBaseline | null; loading: boolean; isAuthority: boolean; onApprove: () => void }) {
+  if (loading) return <div className="p-8 text-xs text-[color:var(--muted)] flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Loading approval state…</div>;
+  if (!baseline) return <UnavailableWorkspace title="Approval unavailable" message="A generated baseline is required before authority review." />;
+  return <div className="space-y-5"><section className={`rounded-2xl border p-6 ${baseline.is_approved ? "border-green-500/30 bg-green-500/5" : "border-amber-500/30 bg-amber-500/5"}`}><p className="text-[10px] uppercase font-bold tracking-widest text-[color:var(--muted)]">Project Promise</p><h2 className={`text-lg font-bold mt-1 ${baseline.is_approved ? "text-green-400" : "text-amber-400"}`}>{baseline.is_approved ? "APPROVED · AUTHORITATIVE" : "PENDING AUTHORITY APPROVAL"}</h2><p className="text-xs text-[color:var(--muted)] mt-2">Baseline v{baseline.version_number} · {baseline.project_name || "Project name not extracted"}</p>{baseline.is_approved ? <div className="mt-4 text-xs space-y-1"><p>Approved by: <strong>{baseline.approved_by || "Not provided"}</strong></p><p>Timestamp: <strong>{baseline.approved_at ? new Date(baseline.approved_at).toLocaleString() : "Not provided"}</strong></p>{baseline.approval_notes && <p>Reason: <strong>{baseline.approval_notes}</strong></p>}</div> : isAuthority ? <button onClick={onApprove} className="mt-5 px-5 py-2.5 bg-green-600 hover:bg-green-700 text-white rounded-xl text-xs font-bold flex items-center gap-2"><Gavel className="w-4 h-4" /> Approve Baseline</button> : <p className="mt-4 text-xs text-[color:var(--muted)]">Awaiting Project Authority action.</p>}</section><section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5"><div className="grid grid-cols-2 md:grid-cols-4 gap-2"><EvidenceMetric label="Budget" value={baseline.sanctioned_budget_cr != null ? `₹${baseline.sanctioned_budget_cr} Cr` : null} /><EvidenceMetric label="Duration" value={baseline.duration_months != null ? `${baseline.duration_months} months` : null} /><EvidenceMetric label="Milestones" value={baseline.milestones.length} /><EvidenceMetric label="BOQ" value={baseline.boq_completeness} /></div><p className="mt-4 text-[10px] text-[color:var(--muted)]">Revision requests are not available because the backend does not currently expose a baseline-revision workflow.</p></section></div>;
+}
+
+function ExecutionWorkspace({ cycle, baseline, loading, error, role, onCreateCycle, onSubmitClaim }: { cycle: AtlasAssuranceCycle | null; baseline: AtlasBaseline | null; loading: boolean; error: string | null; role: string; onCreateCycle: (fields: { period_start: string; period_end: string; baseline_progress_pct: number }) => Promise<void>; onSubmitClaim: (fields: { claimed_progress_pct: number; milestone_id?: string; completed_milestone_ids?: string[]; issues?: string; delays?: string; supporting_information?: string }) => Promise<void> }) {
+  const [periodStart, setPeriodStart] = useState("");
+  const [periodEnd, setPeriodEnd] = useState("");
+  const [baselineProgress, setBaselineProgress] = useState("");
+  const [claimProgress, setClaimProgress] = useState("");
+  const [milestoneId, setMilestoneId] = useState("");
+  const [issues, setIssues] = useState("");
+  const [delays, setDelays] = useState("");
+  const [supporting, setSupporting] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  if (loading) return <div className="p-8 text-xs text-[color:var(--muted)] flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Loading execution assurance…</div>;
+  if (error) return <UnavailableWorkspace title="Execution unavailable" message={error} />;
+  const submit = async (action: () => Promise<void>) => { setSubmitting(true); setFormError(null); try { await action(); } catch (err: unknown) { setFormError(err instanceof Error ? err.message : "Operation failed"); } finally { setSubmitting(false); } };
+  if (!cycle) return <div className="space-y-5"><WorkspaceHeading title="Execution" subtitle="Start assurance against the approved baseline" />{role === "AUTHORITY" ? <form onSubmit={(event) => { event.preventDefault(); void submit(() => onCreateCycle({ period_start: periodStart, period_end: periodEnd, baseline_progress_pct: Number(baselineProgress) })); }} className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6 space-y-4"><div className="grid grid-cols-1 md:grid-cols-3 gap-3"><Field label="Period Start" type="date" value={periodStart} onChange={setPeriodStart} required /><Field label="Period End" type="date" value={periodEnd} onChange={setPeriodEnd} required /><Field label="Baseline Progress %" type="number" value={baselineProgress} onChange={setBaselineProgress} required /></div>{formError && <p className="text-xs text-red-400">{formError}</p>}<button disabled={submitting || !baseline?.is_approved} className="px-5 py-2.5 rounded-xl bg-[color:var(--primary)] text-black text-xs font-bold disabled:opacity-50">{submitting ? "Starting…" : "Start Assurance Cycle"}</button></form> : <UnavailableWorkspace title="Awaiting assurance cycle" message="The Project Authority must start the execution assurance cycle." />}</div>;
+  return <div className="space-y-5"><WorkspaceHeading title="Execution" subtitle="Current assurance cycle and contractor claim" /><section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6"><div className="flex items-center justify-between"><div><p className="text-[10px] uppercase font-bold text-[color:var(--muted)]">Assurance Cycle {String(cycle.sequence_number).padStart(2, "0")}</p><h2 className="text-lg font-bold mt-1">{cycle.period_start} – {cycle.period_end}</h2></div><span className="px-2 py-1 rounded-lg border border-[color:var(--border)] text-[10px] font-bold">{cycle.status}</span></div><div className="mt-5 grid grid-cols-2 md:grid-cols-4 gap-2"><EvidenceMetric label="Baseline progress" value={`${cycle.baseline_progress_pct}%`} /><EvidenceMetric label="Claimed" value={cycle.claim ? `${cycle.claim.claimed_progress_pct}%` : null} /><EvidenceMetric label="Evidence" value={cycle.evidence?.length || 0} /><EvidenceMetric label="Verification" value={cycle.verification?.status} /></div></section>{!cycle.claim && ["CONTRACTOR", "AUTHORITY"].includes(role) && <form onSubmit={(event) => { event.preventDefault(); void submit(() => onSubmitClaim({ claimed_progress_pct: Number(claimProgress), milestone_id: milestoneId || undefined, completed_milestone_ids: milestoneId ? [milestoneId] : [], issues: issues || undefined, delays: delays || undefined, supporting_information: supporting || undefined })); }} className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6 space-y-4"><h3 className="text-xs font-bold uppercase tracking-wider">Submit Progress Claim</h3><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Field label="Overall Progress %" type="number" value={claimProgress} onChange={setClaimProgress} required /><div className="space-y-1.5"><label className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Milestone</label><select value={milestoneId} onChange={(event) => setMilestoneId(event.target.value)} className="w-full px-3 py-2 text-xs bg-[color:var(--surface-2)] border border-[color:var(--border)] rounded-lg"><option value="">No milestone selected</option>{baseline?.milestones.map((milestone) => <option key={milestone.sequence} value={String(milestone.sequence)}>{milestone.name}</option>)}</select></div></div><Field label="Issues" value={issues} onChange={setIssues} /><Field label="Delays" value={delays} onChange={setDelays} /><Field label="Supporting Information" value={supporting} onChange={setSupporting} />{formError && <p className="text-xs text-red-400">{formError}</p>}<button disabled={submitting} className="px-5 py-2.5 rounded-xl bg-[color:var(--primary)] text-black text-xs font-bold disabled:opacity-50">{submitting ? "Submitting…" : "Submit Claim"}</button></form>}</div>;
+}
+
+function VerificationWorkspace({ cycle, onVerify }: { cycle: AtlasAssuranceCycle | null; onVerify: () => Promise<void> }) {
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!cycle?.claim) return <UnavailableWorkspace title="Verification unavailable" message="A contractor claim is required before verification." />;
+  const verification = cycle.verification;
+  const run = async () => { setRunning(true); setError(null); try { await onVerify(); } catch (err: unknown) { setError(err instanceof Error ? err.message : "Verification failed"); } finally { setRunning(false); } };
+  return <div className="space-y-5"><WorkspaceHeading title="Verification" subtitle="Deterministic comparison of claim and structured observations" /><section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6"><div className="grid grid-cols-2 md:grid-cols-4 gap-3"><EvidenceMetric label="Baseline" value={`${cycle.baseline_progress_pct}%`} /><EvidenceMetric label="Claim" value={`${cycle.claim.claimed_progress_pct}%`} /><EvidenceMetric label="Observed" value={verification?.observed_progress_pct != null ? `${verification.observed_progress_pct}%` : null} /><EvidenceMetric label="Difference" value={verification?.variance_pct != null ? `${verification.variance_pct} points` : null} /></div>{verification ? <div className="mt-4"><p className="text-sm font-bold">{verification.status}</p><p className="text-xs text-[color:var(--muted)] mt-1">{verification.summary}</p></div> : <button onClick={() => void run()} disabled={running} className="mt-5 px-5 py-2.5 bg-[color:var(--primary)] text-black rounded-xl text-xs font-bold disabled:opacity-50">{running ? "Verifying…" : "Run Verification"}</button>}{error && <p className="mt-3 text-xs text-red-400">{error}</p>}</section><section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5"><h3 className="text-xs font-bold uppercase tracking-wider">Evidence Sufficiency</h3><div className="mt-3 space-y-2 text-xs"><SourceStatus label="Contractor claim" available /><SourceStatus label="Field progress observation" available={Boolean(cycle.evidence?.some((item) => item.evidence_type === "FIELD_PROGRESS"))} /><SourceStatus label="Satellite observation" available={Boolean(cycle.evidence?.some((item) => item.evidence_type === "SATELLITE_OBSERVATION"))} /><SourceStatus label="Safety evidence" available={Boolean(cycle.evidence?.some((item) => item.evidence_type === "SAFETY_PHOTO"))} /></div></section></div>;
+}
+
+function FindingWorkspace({ cycle }: { cycle: AtlasAssuranceCycle | null }) {
+  const findings = cycle?.findings || [];
+  if (!findings.length) return <UnavailableWorkspace title="No assurance finding" message="Verification has not produced a review finding for this cycle." />;
+  return <div className="space-y-5"><WorkspaceHeading title="Assurance Finding" subtitle="Persisted finding generated from verification evidence" />{findings.map((finding) => <section key={finding.id} className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-6"><div className="flex items-start justify-between gap-3"><div><p className="text-[10px] uppercase font-bold text-[color:var(--muted)]">{finding.finding_type}</p><h2 className="text-lg font-bold text-amber-400 mt-1">{finding.title}</h2></div><span className="px-2 py-1 rounded-lg border border-amber-500/30 text-[10px] font-bold">{finding.status}</span></div><p className="text-sm mt-4">{finding.summary}</p><div className="mt-4 grid grid-cols-2 md:grid-cols-3 gap-2"><EvidenceMetric label="Severity" value={finding.severity} /><EvidenceMetric label="Confidence" value={`${Math.round(finding.confidence * 100)}%`} /><EvidenceMetric label="Evidence items" value={finding.evidence_ids.length} /></div></section>)}</div>;
+}
+
+function DecisionWorkspace({ cycle, role, onDecision }: { cycle: AtlasAssuranceCycle | null; role: string; onDecision: (findingId: string, decision: string, reason: string) => Promise<void> }) {
+  const finding = cycle?.findings?.[0];
+  const [decision, setDecision] = useState("REQUEST_EVIDENCE");
+  const [reason, setReason] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!finding) return <UnavailableWorkspace title="Decision unavailable" message="A persisted assurance finding is required before authority action." />;
+  const submit = async (event: React.FormEvent) => { event.preventDefault(); setSubmitting(true); setError(null); try { await onDecision(finding.id, decision, reason); setReason(""); } catch (err: unknown) { setError(err instanceof Error ? err.message : "Decision failed"); } finally { setSubmitting(false); } };
+  return <div className="space-y-5"><WorkspaceHeading title="Human Decision" subtitle="Authority disposition of the assurance finding" /><section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6"><p className="text-[10px] uppercase font-bold text-[color:var(--muted)]">Assurance Finding</p><h2 className="text-lg font-bold mt-1">{finding.title}</h2><p className="text-xs text-[color:var(--muted)] mt-2">{finding.summary}</p></section>{role === "AUTHORITY" && <form onSubmit={submit} className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6 space-y-4"><div className="space-y-1.5"><label className="text-[10px] font-bold uppercase text-[color:var(--muted)]">Action</label><select value={decision} onChange={(event) => setDecision(event.target.value)} className="w-full px-3 py-2 bg-[color:var(--surface-2)] border border-[color:var(--border)] rounded-lg text-xs"><option value="CONFIRM_CONCERN">Confirm Concern</option><option value="REQUEST_EVIDENCE">Request Evidence</option><option value="MARK_INCONCLUSIVE">Mark Inconclusive</option><option value="OVERRIDE">Override</option><option value="CLOSE">Close</option></select></div><div className="space-y-1.5"><label className="text-[10px] font-bold uppercase text-[color:var(--muted)]">Decision Reason</label><textarea required rows={3} value={reason} onChange={(event) => setReason(event.target.value)} className="w-full px-3 py-2 bg-[color:var(--surface-2)] border border-[color:var(--border)] rounded-lg text-xs" /></div>{error && <p className="text-xs text-red-400">{error}</p>}<button disabled={submitting} className="px-5 py-2.5 bg-[color:var(--primary)] text-black rounded-xl text-xs font-bold disabled:opacity-50">{submitting ? "Submitting…" : "Submit Decision"}</button></form>}<section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5"><h3 className="text-xs font-bold uppercase tracking-wider">Decision History</h3><div className="mt-3 space-y-2">{finding.decisions.length ? finding.decisions.map((item) => <div key={item.id} className="p-3 rounded-lg bg-[color:var(--surface-2)] border border-[color:var(--border)]"><p className="text-xs font-bold">{item.decision}</p><p className="text-[10px] text-[color:var(--muted)] mt-1">{item.actor} · {item.reason}</p></div>) : <p className="text-xs text-[color:var(--muted)]">No decision recorded.</p>}</div></section></div>;
+}
+
+function WorkspaceHeading({ title, subtitle }: { title: string; subtitle: string }) {
+  return <div><h2 className="text-lg font-bold">{title}</h2><p className="text-xs text-[color:var(--muted)] mt-1">{subtitle}</p></div>;
+}
+
+function UnavailableWorkspace({ title, message }: { title: string; message: string }) {
+  return <div className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-10 text-center"><AlertTriangle className="w-8 h-8 mx-auto text-[color:var(--muted)]/40" /><h2 className="text-sm font-bold mt-3">{title}</h2><p className="text-xs text-[color:var(--muted)] mt-2">{message}</p></div>;
+}
+
+function SourceStatus({ label, available }: { label: string; available: boolean }) {
+  return <div className="flex items-center gap-2">{available ? <CheckCircle2 className="w-4 h-4 text-green-400" /> : <span className="w-4 h-4 rounded-full border border-[color:var(--border)]" />}<span className={available ? "text-[color:var(--foreground)]" : "text-[color:var(--muted)]"}>{label}</span></div>;
+}
+
+function CanonicalEvidenceSubmission({ cycle, role, satelliteAvailable, onAddEvidence, onImportSatellite }: { cycle: AtlasAssuranceCycle; role: string; satelliteAvailable: boolean; onAddEvidence: (fields: { evidence_type: string; description?: string; observed_progress_pct?: number; file: File }) => Promise<void>; onImportSatellite: () => Promise<void> }) {
+  const allowedTypes = role === "CONTRACTOR" ? ["SUPPORTING_DOCUMENT"] : role === "INSPECTOR" ? ["FIELD_PROGRESS", "SAFETY_PHOTO"] : ["FIELD_PROGRESS", "SAFETY_PHOTO", "SUPPORTING_DOCUMENT"];
+  const [type, setType] = useState(allowedTypes[0]);
+  const [description, setDescription] = useState("");
+  const [observed, setObserved] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = async (event: React.FormEvent) => { event.preventDefault(); if (!file) return; setSubmitting(true); setError(null); try { await onAddEvidence({ evidence_type: type, description: description || undefined, observed_progress_pct: type === "FIELD_PROGRESS" ? Number(observed) : undefined, file }); setDescription(""); setObserved(""); setFile(null); } catch (err: unknown) { setError(err instanceof Error ? err.message : "Evidence upload failed"); } finally { setSubmitting(false); } };
+  const importSatellite = async () => { setSubmitting(true); setError(null); try { await onImportSatellite(); } catch (err: unknown) { setError(err instanceof Error ? err.message : "Satellite evidence import failed"); } finally { setSubmitting(false); } };
+  return <section className="rounded-2xl border border-[color:var(--primary)]/20 bg-[color:var(--surface)] p-5"><div className="flex items-center justify-between gap-3"><div><h3 className="text-xs font-bold uppercase tracking-wider">Add Evidence</h3><p className="text-[10px] text-[color:var(--muted)] mt-1">Assurance Cycle {String(cycle.sequence_number).padStart(2, "0")}</p></div>{satelliteAvailable && ["INSPECTOR", "AUTHORITY"].includes(role) && !cycle.evidence?.some((item) => item.evidence_type === "SATELLITE_OBSERVATION") && <button type="button" onClick={() => void importSatellite()} disabled={submitting} className="px-3 py-2 rounded-lg border border-[color:var(--primary)]/30 text-[10px] font-bold text-[color:var(--primary)] disabled:opacity-50">Import Satellite Observation</button>}</div><form onSubmit={submit} className="mt-4 space-y-3"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><div className="space-y-1.5"><label className="text-[10px] font-bold uppercase text-[color:var(--muted)]">Evidence Type</label><select value={type} onChange={(event) => setType(event.target.value)} className="w-full px-3 py-2 bg-[color:var(--surface-2)] border border-[color:var(--border)] rounded-lg text-xs">{allowedTypes.map((item) => <option key={item} value={item}>{item.replace(/_/g, " ")}</option>)}</select></div>{type === "FIELD_PROGRESS" && <Field label="Observed Progress %" type="number" value={observed} onChange={setObserved} required />}</div><Field label="Description" value={description} onChange={setDescription} /><input type="file" required onChange={(event) => setFile(event.target.files?.[0] || null)} className="block w-full text-xs text-[color:var(--muted)] file:mr-3 file:px-3 file:py-2 file:rounded-lg file:border-0 file:bg-[color:var(--primary)] file:text-black file:font-bold" />{error && <p className="text-xs text-red-400">{error}</p>}<button disabled={submitting || !file} className="px-4 py-2.5 bg-[color:var(--primary)] text-black rounded-xl text-xs font-bold disabled:opacity-50">{submitting ? "Submitting…" : "Submit Evidence"}</button></form></section>;
+}
+
+function EvidenceWorkspace({
+  summary,
+  cycle,
+  role,
+  loading,
+  error,
+  onRefresh,
+  onAddEvidence,
+  onImportSatellite,
+}: {
+  summary: AtlasEvidenceSummary | null;
+  cycle: AtlasAssuranceCycle | null;
+  role: string;
+  loading: boolean;
+  error: string | null;
+  onRefresh: () => void;
+  onAddEvidence: (fields: { evidence_type: string; description?: string; observed_progress_pct?: number; file: File }) => Promise<void>;
+  onImportSatellite: () => Promise<void>;
+}) {
+  if (loading) {
+    return <div className="p-8 text-xs text-[color:var(--muted)] flex items-center justify-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Loading project evidence…</div>;
+  }
+  if (error) {
+    return <div className="p-8 text-center"><p className="text-xs text-red-400">{error}</p><button onClick={onRefresh} className="mt-2 text-xs text-[color:var(--primary)] hover:underline">Retry evidence</button></div>;
+  }
+  if (!summary) {
+    return <div className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-8 text-center text-xs text-[color:var(--muted)]">No evidence summary has been loaded.</div>;
+  }
+
+  const modules = summary.modules;
+  const claim = recordData(modules.progress_claim);
+  const canonicalClaim = cycle?.claim;
+  const satellite = recordData(modules.satellite);
+  const safety = recordData(modules.ppe_safety);
+  const forensics = recordData(modules.forensics);
+  const cycleModule: AtlasEvidenceModule | undefined = cycle ? {
+    state: "AVAILABLE",
+    message: "Canonical execution assurance cycle is active for this project.",
+    data: cycle,
+    provenance: { source: "SQL:assurance_cycles", linkage: "PROJECT_FOREIGN_KEY" },
+  } : modules.assurance_cycle;
+  const claimModule: AtlasEvidenceModule | undefined = canonicalClaim ? {
+    state: "AVAILABLE",
+    message: "Canonical contractor progress claim is persisted for the current cycle.",
+    data: canonicalClaim,
+    provenance: { source: "SQL:progress_claims", linkage: "CYCLE_FOREIGN_KEY" },
+  } : modules.progress_claim;
+
+  return (
+    <GovernanceEventsProvider>
+    <div className="space-y-5">
+      <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5">
+        <div className="flex items-start justify-between gap-4">
+          <div><h2 className="text-sm font-bold">Evidence</h2><p className="text-[10px] text-[color:var(--muted)] mt-1">Execution evidence linked to {summary.project.name}{summary.selected_dpr_id ? ` · DPR ${summary.selected_dpr_id}` : ""}</p></div>
+          <button onClick={onRefresh} className="p-1.5 text-[color:var(--muted)] hover:text-[color:var(--foreground)]"><RefreshCw className="w-3.5 h-3.5" /></button>
+        </div>
+        <p className="mt-3 text-xs text-[color:var(--muted)]">Canonical cycle evidence is persisted below. Legacy satellite, PPE, forensic and NCRI outputs are shown only when an existing backend artifact matches this project ID.</p>
+      </section>
+
+      {cycle && <CanonicalEvidenceSubmission cycle={cycle} role={role} satelliteAvailable={modules.satellite?.state === "AVAILABLE"} onAddEvidence={onAddEvidence} onImportSatellite={onImportSatellite} />}
+
+      {cycle?.evidence && cycle.evidence.length > 0 && <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5"><h3 className="text-xs font-bold uppercase tracking-wider">Current Cycle Evidence</h3><div className="mt-3 space-y-2">{cycle.evidence.map((item) => <div key={item.id} className="p-3 rounded-xl border border-[color:var(--border)] bg-[color:var(--surface-2)]"><div className="flex items-center justify-between gap-3"><div><p className="text-xs font-bold">{item.evidence_type.replace(/_/g, " ")}</p><p className="text-[10px] text-[color:var(--muted)] mt-1">{item.submitted_by} · {new Date(item.created_at).toLocaleString()}</p></div>{item.observed_progress_pct != null && <span className="text-xs font-mono font-bold">{item.observed_progress_pct}% observed</span>}</div>{item.description && <p className="text-[10px] mt-2">{item.description}</p>}{item.file_url && <EvidenceLink href={item.file_url} label="View Evidence" />}</div>)}</div></section>}
+
+      <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] overflow-hidden">
+        <EvidenceSectionHeader title="Current Assurance Context" module={cycleModule} />
+        <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-3">
+          <EvidenceLine label="Cycle" value={cycle ? `Cycle ${String(cycle.sequence_number).padStart(2, "0")}` : recordData(modules.assurance_cycle).cycle_id} />
+          <EvidenceLine label="Claimed progress" value={cycle?.claim ? `${cycle.claim.claimed_progress_pct}%` : claim.reported_progress_pct != null ? `${claim.reported_progress_pct}%` : null} />
+        </div>
+      </section>
+
+      <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] overflow-hidden">
+        <EvidenceSectionHeader title="Field / Progress Evidence" module={claimModule} />
+        <div className="p-5 space-y-2">
+          <EvidenceLine label="Reported progress" value={canonicalClaim ? `${canonicalClaim.claimed_progress_pct}%` : claim.reported_progress_pct != null ? `${claim.reported_progress_pct}%` : null} />
+          <EvidenceLine label="Source" value={canonicalClaim?.submitted_by || claim.source} />
+          <EvidenceLine label="Reported date" value={canonicalClaim?.submitted_at || claim.reported_date} />
+          <EvidenceLine label="Raw evidence" value={canonicalClaim?.supporting_information || claim.raw_excerpt} />
+        </div>
+      </section>
+
+      <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] overflow-hidden">
+        <EvidenceSectionHeader title="Safety Evidence" module={modules.ppe_safety} />
+        <div className="p-5">{modules.ppe_safety?.state === "NOT_LINKED" ? <UnavailableEvidence module={modules.ppe_safety} /> : <><SiteGuard key={summary.project.id} projectId={summary.project.id} />{modules.ppe_safety?.state === "AVAILABLE" && <div className="mt-4 pt-4 border-t border-[color:var(--border)]"><p className="text-[10px] uppercase font-bold text-[color:var(--muted)] mb-2">Persisted safety findings</p><ViolationList values={arrayValue(safety.violations)} /></div>}</>}</div>
+      </section>
+
+      <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] overflow-hidden">
+        <EvidenceSectionHeader title="Image Integrity" module={modules.forensics} />
+        <div className="p-5">{modules.forensics?.state === "NOT_LINKED" ? <UnavailableEvidence module={modules.forensics} /> : <><TruthLens key={summary.project.id} projectId={summary.project.id} />{modules.forensics?.state === "AVAILABLE" && <div className="mt-4 pt-4 border-t border-[color:var(--border)]"><p className="text-[10px] uppercase font-bold text-[color:var(--muted)] mb-2">Persisted integrity findings</p><ViolationList values={arrayValue(forensics.violations)} /></div>}</>}</div>
+      </section>
+
+      <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] overflow-hidden">
+        <EvidenceSectionHeader title="Satellite Verification" module={modules.satellite} />
+        <div className="p-5">
+          {modules.satellite?.state === "NOT_LINKED" ? <UnavailableEvidence module={modules.satellite} /> : <SatelliteView key={summary.project.id} projectId={summary.project.id} />}
+          {modules.satellite?.state === "AVAILABLE" && <div className="mt-4 pt-4 border-t border-[color:var(--border)] space-y-3"><div className="grid grid-cols-2 md:grid-cols-4 gap-2"><EvidenceMetric label="Status" value={satellite.status} /><EvidenceMetric label="Claimed" value={satellite.reported_progress_pct != null ? `${satellite.reported_progress_pct}%` : null} /><EvidenceMetric label="Observed" value={satellite.satellite_actual_pct != null ? `${satellite.satellite_actual_pct}%` : null} /><EvidenceMetric label="Variance" value={satellite.discrepancy_pct != null ? `${satellite.discrepancy_pct}%` : null} /></div>{satellite.evidence != null && <p className="text-[10px] text-[color:var(--muted)] leading-relaxed">{displayValue(satellite.evidence)}</p>}<EvidenceLinks images={recordValue(satellite.images)} /></div>}
+        </div>
+      </section>
+
+      <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] overflow-hidden">
+        <EvidenceSectionHeader title="Contractor Risk Evidence" module={modules.ncri} />
+        <div className="p-5">{modules.ncri?.state === "AVAILABLE" ? <div className="grid grid-cols-2 gap-2"><EvidenceMetric label="NCRI score" value={recordData(modules.ncri).ncri_score} /><EvidenceMetric label="Eligibility" value={recordValue(recordData(modules.ncri).eligibility).label || recordValue(recordData(modules.ncri).eligibility).tier} /></div> : <UnavailableEvidence module={modules.ncri} />}</div>
+      </section>
+    </div>
+    </GovernanceEventsProvider>
+  );
+}
+
+function EvidenceSectionHeader({ title, module }: { title: string; module?: AtlasEvidenceModule }) {
+  const tone = module?.state === "AVAILABLE" ? "text-green-400 border-green-500/20 bg-green-500/10" : module?.state === "NOT_RUN" ? "text-amber-400 border-amber-500/20 bg-amber-500/10" : "text-[color:var(--muted)] border-[color:var(--border)] bg-[color:var(--surface-2)]";
+  return <div className="px-5 py-3 border-b border-[color:var(--border)] bg-[color:var(--surface-2)]/60"><div className="flex items-center justify-between gap-3"><h3 className="text-xs font-bold uppercase tracking-wider">{title}</h3><span className={`px-2 py-0.5 rounded border text-[9px] font-bold ${tone}`}>{module?.state || "NOT_LINKED"}</span></div><p className="text-[10px] text-[color:var(--muted)] mt-1">{module?.message || "This evidence module is unavailable."}</p>{module?.provenance?.source && <p className="mt-1 text-[9px] font-mono text-[color:var(--muted)]">Source: {module.provenance.source}</p>}</div>;
+}
+
+function UnavailableEvidence({ module }: { module?: AtlasEvidenceModule }) {
+  return <p className="text-xs text-[color:var(--muted)]">{module?.message || "No persisted evidence is available."}</p>;
+}
+
+function EvidenceLine({ label, value, mono = false }: { label: string; value: unknown; mono?: boolean }) {
+  return <div className="flex items-start justify-between gap-3"><span className="text-[10px] uppercase font-bold text-[color:var(--muted)]">{label}</span><span className={`text-right text-[11px] ${mono ? "font-mono break-all" : "font-semibold"}`}>{value == null || value === "" ? "Not available" : displayValue(value)}</span></div>;
+}
+
+function EvidenceMetric({ label, value }: { label: string; value: unknown }) {
+  return <div className="p-2 rounded-lg bg-[color:var(--surface-2)] border border-[color:var(--border)]"><p className="text-[9px] uppercase font-bold text-[color:var(--muted)]">{label}</p><p className="text-xs font-bold mt-1 break-words">{value == null || value === "" ? "Not available" : displayValue(value)}</p></div>;
+}
+
+function EvidenceLinks({ images }: { images: Record<string, unknown> }) {
+  const entries = Object.entries(images).filter(([, value]) => typeof value === "string");
+  if (!entries.length) return null;
+  return <div className="flex flex-wrap gap-2">{entries.map(([label, path]) => <EvidenceLink key={label} href={path} label={label.replace(/_/g, " ")} />)}</div>;
+}
+
+function EvidenceLink({ href, label }: { href: unknown; label: string }) {
+  const url = typeof href === "string" ? atlasAssetUrl(href) : null;
+  return url ? <a href={url} target="_blank" rel="noreferrer" className="px-2.5 py-1.5 rounded-lg border border-[color:var(--primary)]/30 bg-[color:var(--primary)]/5 text-[10px] font-bold text-[color:var(--primary)] hover:bg-[color:var(--primary)]/10 capitalize">{label}</a> : null;
+}
+
+function ViolationList({ values }: { values: unknown[] }) {
+  if (!values.length) return <p className="text-[10px] text-[color:var(--muted)]">No persisted violation records.</p>;
+  return <div className="space-y-2">{values.map((value, index) => { const record = recordValue(value); return <div key={index} className="p-2.5 rounded-lg bg-[color:var(--surface-2)] border border-[color:var(--border)]"><p className="text-[10px] font-bold">{displayValue(record.type || record.violation_type || `Record ${index + 1}`)}</p>{(record.description != null) && <p className="text-[10px] text-[color:var(--muted)] mt-1">{displayValue(record.description)}</p>}</div>; })}</div>;
+}
+
+function recordData(module?: AtlasEvidenceModule): Record<string, unknown> {
+  return recordValue(module?.data);
+}
+
+function recordValue(value: unknown): Record<string, unknown> {
+  return value != null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function arrayValue(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function displayValue(value: unknown): string {
+  if (value == null) return "";
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
+  return JSON.stringify(value);
+}
+
+function ProjectJourneyView({
+  events,
+  loading,
+  error,
+  onRefresh,
+}: {
+  events: AtlasChangeEvent[];
+  loading: boolean;
+  error: string | null;
+  onRefresh: () => void;
+}) {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = events.find((event) => event.id === selectedId) ?? events[events.length - 1] ?? null;
+
+  if (loading) {
+    return <div className="p-8 text-xs text-[color:var(--muted)] flex items-center justify-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Loading project journey…</div>;
+  }
+  if (error) {
+    return <div className="p-8 text-center"><p className="text-xs text-red-400">{error}</p><button onClick={onRefresh} className="mt-2 text-xs text-[color:var(--primary)] hover:underline">Retry journey</button></div>;
+  }
+  if (events.length === 0) {
+    return <div className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-8 text-center"><Clock className="w-8 h-8 mx-auto text-[color:var(--muted)]/40" /><p className="mt-3 text-xs text-[color:var(--muted)]">No meaningful project changes have been recorded yet.</p></div>;
+  }
+
+  return (
+    <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_22rem] gap-5">
+      <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5">
+        <div className="flex items-center justify-between mb-5">
+          <div><h3 className="text-xs font-bold uppercase tracking-widest">Project Journey</h3><p className="text-[10px] text-[color:var(--muted)] mt-1">Meaningful persisted state transitions, oldest to newest</p></div>
+          <button onClick={onRefresh} className="p-1.5 text-[color:var(--muted)] hover:text-[color:var(--foreground)]"><RefreshCw className="w-3.5 h-3.5" /></button>
+        </div>
+        <div className="relative border-l border-[color:var(--border)] ml-3 space-y-4">
+          {events.map((event) => (
+            <button key={event.id} onClick={() => setSelectedId(event.id)} className={`relative block w-full text-left ml-5 p-3 rounded-xl border transition-colors ${selected?.id === event.id ? "border-[color:var(--primary)]/40 bg-[color:var(--primary)]/5" : "border-[color:var(--border)] hover:bg-[color:var(--surface-2)]"}`}>
+              <span className="absolute -left-[29px] top-4 w-3 h-3 rounded-full bg-[color:var(--surface)] border-2 border-[color:var(--primary)]" />
+              <div className="flex items-start justify-between gap-3"><div><p className="text-xs font-bold">{event.event_type.replace(/_/g, " ")}</p><p className="text-[10px] text-[color:var(--muted)] mt-1">{event.actor} · {event.actor_role}</p></div><time className="text-[9px] font-mono text-[color:var(--muted)] shrink-0">{new Date(event.timestamp).toLocaleString()}</time></div>
+              {event.reason && <p className="text-[11px] text-[color:var(--muted)] mt-2">{event.reason}</p>}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {selected && (
+        <aside className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5 h-fit xl:sticky xl:top-0 space-y-4">
+          <div><p className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">What Changed</p><h3 className="text-sm font-bold mt-1">{selected.event_type.replace(/_/g, " ")}</h3></div>
+          <JourneyState label="Previous" value={selected.previous_state} />
+          <JourneyState label="New" value={selected.new_state} />
+          <div className="grid grid-cols-2 gap-3 text-xs"><InfoCell label="Actor" value={selected.actor} /><InfoCell label="Role" value={selected.actor_role} /></div>
+          {selected.reason && <div><p className="text-[10px] font-bold uppercase text-[color:var(--muted)]">Reason</p><p className="text-xs mt-1">{selected.reason}</p></div>}
+          {selected.details && <JourneyState label="Details" value={selected.details} />}
+          {(selected.reference_type || selected.reference_id) && <div><p className="text-[10px] font-bold uppercase text-[color:var(--muted)]">Reference</p><p className="text-[10px] font-mono mt-1 break-all">{selected.reference_type}: {selected.reference_id}</p></div>}
+          <p className="text-[10px] font-mono text-[color:var(--muted)]">{new Date(selected.timestamp).toLocaleString()}</p>
+        </aside>
+      )}
+    </div>
+  );
+}
+
+function JourneyState({ label, value }: { label: string; value: Record<string, unknown> | null }) {
+  return <div><p className="text-[10px] font-bold uppercase text-[color:var(--muted)]">{label}</p><pre className="mt-1 p-2.5 rounded-lg bg-[color:var(--surface-2)] border border-[color:var(--border)] text-[10px] font-mono whitespace-pre-wrap break-words">{value ? JSON.stringify(value, null, 2) : "Not applicable"}</pre></div>;
+}
+
 // ── Small UI Building Blocks ──────────────────────────────────────────────────
 
-function LifecycleStep({ label, active, current }: { label: string; active: boolean; current: boolean }) {
+function WorkflowLifecycleStep({ index, label, enabled, complete, current, onClick }: { index: number; label: string; enabled: boolean; complete: boolean; current: boolean; onClick: () => void }) {
   return (
-    <span className={`px-2.5 py-1 rounded-lg font-bold transition-all ${
+    <button disabled={!enabled} onClick={onClick} className={`px-2.5 py-1 rounded-lg font-bold transition-all ${
       current
         ? "bg-[color:var(--primary)] text-black shadow-sm"
-        : active
+        : complete
         ? "bg-green-500/15 text-green-400 border border-green-500/30"
-        : "bg-[color:var(--surface-2)] text-[color:var(--muted)] border border-[color:var(--border)]"
+        : enabled
+        ? "bg-[color:var(--surface-2)] text-[color:var(--foreground)] border border-[color:var(--border)] hover:border-[color:var(--primary)]/40"
+        : "bg-[color:var(--surface-2)] text-[color:var(--muted)]/40 border border-[color:var(--border)] cursor-not-allowed"
     }`}>
-      {label}
-    </span>
+      {complete ? "✓" : index} {label}
+    </button>
   );
+}
+
+function ProcessingStep({ label, complete, active, warning = false }: { label: string; complete: boolean; active: boolean; warning?: boolean }) {
+  return <div className="flex items-center gap-3 text-xs">{active ? <Loader2 className="w-4 h-4 animate-spin text-[color:var(--primary)]" /> : warning ? <AlertTriangle className="w-4 h-4 text-amber-400" /> : complete ? <CheckCircle2 className="w-4 h-4 text-green-400" /> : <span className="w-4 h-4 rounded-full border border-[color:var(--border)]" />}<span className={warning ? "text-amber-400 font-semibold" : complete ? "text-green-400 font-semibold" : active ? "text-[color:var(--foreground)] font-semibold" : "text-[color:var(--muted)]"}>{label}</span></div>;
 }
 
 function StatBox({ label, value, color }: { label: string; value: string; color: "indigo" | "blue" | "green" | "muted" }) {
