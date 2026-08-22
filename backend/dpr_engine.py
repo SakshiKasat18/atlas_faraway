@@ -456,36 +456,73 @@ def _tables_from_ocr_data(data: dict, page_num: int) -> list[NormalizedTable]:
         lines.append({"top": min(w["top"] for w in line_words), "words": line_words})
     lines.sort(key=lambda ln: ln["top"])
 
-    # Split each line into cells wherever the inter-word gap looks like a column
-    # boundary rather than a word space.
-    rows: list[list[str]] = []
-    for ln in lines:
-        cells: list[str] = []
-        current = [ln["words"][0]]
-        for prev, nxt in zip(ln["words"], ln["words"][1:]):
+    def _segment_count(line: dict) -> int:
+        """How many gap-separated runs this line has — a cheap table-ness test."""
+        count = 1
+        for prev, nxt in zip(line["words"], line["words"][1:]):
             if nxt["left"] - prev["right"] > gap_threshold:
-                cells.append(" ".join(w["text"] for w in current))
-                current = [nxt]
+                count += 1
+        return count
+
+    def _columns_for_block(block: list[dict]) -> list[tuple[int, int]]:
+        """
+        Column x-ranges shared by the WHOLE block, by whitespace projection.
+
+        Splitting each line independently (the previous approach) let every row
+        invent its own column count, so cells never lined up: a scanned header
+        came back as one merged cell while the row beneath it produced five.
+        Projecting the ink of all rows onto the x-axis and cutting at the
+        vertical whitespace that runs through the entire block gives one set of
+        boundaries that every row is then assigned into.
+        """
+        intervals = sorted(
+            (w["left"], w["right"]) for ln in block for w in ln["words"]
+        )
+        merged: list[list[int]] = []
+        for left, right in intervals:
+            if merged and left - merged[-1][1] <= gap_threshold:
+                merged[-1][1] = max(merged[-1][1], right)
             else:
-                current.append(nxt)
-        cells.append(" ".join(w["text"] for w in current))
-        rows.append(cells)
+                merged.append([left, right])
+        return [(lo, hi) for lo, hi in merged]
+
+    def _rows_for_block(block: list[dict], columns: list[tuple[int, int]]) -> list[list[str]]:
+        out: list[list[str]] = []
+        for ln in block:
+            cells = [[] for _ in columns]
+            for w in ln["words"]:
+                centre = (w["left"] + w["right"]) / 2.0
+                index = next(
+                    (i for i, (lo, hi) in enumerate(columns) if lo <= centre <= hi),
+                    None,
+                )
+                if index is None:
+                    # Nearest column wins for a word straddling a boundary.
+                    index = min(
+                        range(len(columns)),
+                        key=lambda i: min(abs(centre - columns[i][0]), abs(centre - columns[i][1])),
+                    )
+                cells[index].append(w["text"])
+            out.append([" ".join(c) for c in cells])
+        return out
 
     tables: list[NormalizedTable] = []
 
-    def _flush(block: list[list[str]]) -> None:
+    def _flush(block: list[dict]) -> None:
         if len(block) < OCR_TABLE_MIN_ROWS:
             return
-        width = max(len(r) for r in block)
-        if width < OCR_TABLE_MIN_COLUMNS:
+        columns = _columns_for_block(block)
+        if len(columns) < OCR_TABLE_MIN_COLUMNS:
             return
-        padded = [r + [""] * (width - len(r)) for r in block]
+        rows = _rows_for_block(block, columns)
+        if not rows:
+            return
         tables.append(NormalizedTable(
             page=page_num,
             table_index=len(tables),
-            headers=padded[0],
-            rows=padded[1:],
-            raw_text="\n".join(" | ".join(r) for r in padded),
+            headers=rows[0],
+            rows=rows[1:],
+            raw_text="\n".join(" | ".join(r) for r in rows),
             extraction_method="ocr_layout",
             confidence=0.5,
             warnings=[
@@ -493,10 +530,10 @@ def _tables_from_ocr_data(data: dict, page_num: int) -> list[NormalizedTable]:
             ],
         ))
 
-    block: list[list[str]] = []
-    for cells in rows:
-        if len(cells) >= OCR_TABLE_MIN_COLUMNS:
-            block.append(cells)
+    block: list[dict] = []
+    for ln in lines:
+        if _segment_count(ln) >= OCR_TABLE_MIN_COLUMNS:
+            block.append(ln)
         else:
             _flush(block)
             block = []
@@ -627,6 +664,15 @@ DPR_SIGNALS = [
     "bill of quantities", "boq", "milestone", "chainage", "sanctioned cost",
     "commencement date", "completion date", "project location",
     "implementing agency", "right of way", "geotechnical", "soil investigation",
+    # Added after a full NHAI DPR — project title, authority, contractor, BOQ,
+    # milestones and all five section-coverage flags present — scored only 3
+    # signals and was held for manual review. These name DPR document structure
+    # and project administration specifically; generic infrastructure prose does
+    # not carry them, so the borderline band stays where it belongs.
+    "name of project", "project title", "scope of work", "abstract of cost",
+    "estimated cost", "project cost", "schedule of rates", "land acquisition",
+    "environmental clearance", "technical specification", "executive summary",
+    "morth", "nhai", "irc:", "defect liability",
 ]
 
 def classify_document(doc: ProcessedDocument) -> dict[str, Any]:
@@ -704,48 +750,224 @@ def _normalize_doubled_line(line: str) -> str:
     return line
 
 
-def _extract_budget(pages: list[dict]) -> tuple[Optional[float], Optional[int], Optional[str]]:
-    """Extract sanctioned budget in Crore with page provenance."""
+# ══════════════════════════════════════════════════════════════════════════════
+# SUBSYSTEM 3A: MONEY NORMALIZATION (single path for every rupee figure)
+# ══════════════════════════════════════════════════════════════════════════════
+
+class MoneyUnit:
+    CRORE = "CRORE"
+    LAKH = "LAKH"
+    RUPEES = "RUPEES"
+    UNKNOWN = "UNKNOWN"
+
+
+RUPEES_PER = {
+    MoneyUnit.CRORE: 1_00_00_000.0,
+    MoneyUnit.LAKH: 1_00_000.0,
+    MoneyUnit.RUPEES: 1.0,
+}
+
+_UNIT_WORDS = (
+    (MoneyUnit.CRORE, re.compile(r"\bcrores?\b|\bcr\.?\b|\bkoti\b", re.IGNORECASE)),
+    (MoneyUnit.LAKH, re.compile(r"\blakhs?\b|\blacs?\b|\blakhs\b", re.IGNORECASE)),
+    (MoneyUnit.RUPEES, re.compile(r"\brupees\b|\brs\.?\b|\binr\b|₹", re.IGNORECASE)),
+)
+
+# 80,00,000 — the Indian grouping is itself proof the figure is in rupees.
+_INDIAN_GROUPING = re.compile(r"\d{1,2}(?:,\d{2})+,\d{3}(?:\.\d+)?")
+# 8,000,000 — western grouping, same conclusion.
+_WESTERN_GROUPING = re.compile(r"\d{1,3}(?:,\d{3}){2,}(?:\.\d+)?")
+
+# A bare number at or above this is a rupee figure, not a crore figure: no Indian
+# infrastructure project is sanctioned at ₹1 lakh crore in a line item.
+_RUPEE_MAGNITUDE_FLOOR = 1_00_000.0
+
+
+def _unit_from_words(text: str) -> Optional[str]:
+    """First currency unit named in `text`, or None. Crore/lakh beat a bare 'Rs.'."""
+    if not text:
+        return None
+    for unit, pattern in _UNIT_WORDS:
+        if unit is MoneyUnit.RUPEES:
+            continue
+        if pattern.search(text):
+            return unit
+    for unit, pattern in _UNIT_WORDS:
+        if unit is MoneyUnit.RUPEES and pattern.search(text):
+            # "Rs." alone only tells us the currency, not the scale — a figure
+            # written "Rs. 50" could be 50 rupees or a 50-in-lakhs column cell.
+            return None
+    return None
+
+
+def parse_inr(
+    raw: Any,
+    unit_hint: str = "",
+    context: str = "",
+) -> Optional[dict[str, Any]]:
+    """
+    Normalize one money figure into a single canonical record.
+
+        RAW VALUE → UNIT DETECTION → NORMALIZED INR → CANONICAL Cr VALUE
+
+    `unit_hint` is the authoritative scale carrier — a column header such as
+    "Amount (Rs. Lakh)". `context` is the surrounding sentence, used only when
+    the hint names nothing.
+
+    Returns None when the input holds no number at all. Otherwise every caller
+    gets the same shape, including the case that matters most:
+
+        unit == UNKNOWN  →  value_cr is None
+
+    An unlabelled "50" is NOT silently promoted to ₹50 crore. Guessing there is
+    what turned "Rs. 80,00,000" into ₹8,000,000 crore — a 10^7 error on the
+    number the authority sanctions the project against. When the unit cannot be
+    established the caller must record the figure as unresolved, not invent one.
+    """
+    text = str(raw if raw is not None else "").strip()
+    if not text:
+        return None
+
+    # Take the first numeric token rather than stripping every non-digit: the
+    # period in "Rs." would otherwise be swallowed into the number and turn
+    # "Rs. 50" into 0.50.
+    num_match = re.search(r"\d[\d,]*(?:\.\d+)?", text)
+    if not num_match:
+        return None
+    num_text = num_match.group(0)
+    try:
+        value = float(num_text.replace(",", ""))
+    except ValueError:
+        return None
+
+    # Precedence matters. An adjacent unit word or column header is the stated
+    # scale. Failing that, the digit grouping of the number itself outranks any
+    # unit word merely floating in the surrounding sentence — "Rs. 45,00,00,000
+    # (Rupees Forty Five Crore)" is a rupee figure whose context happens to spell
+    # the crore reading out in words.
+    unit = _unit_from_words(unit_hint)
+    basis = "explicit_unit_word" if unit else None
+
+    if unit is None:
+        if _INDIAN_GROUPING.search(num_text):
+            unit, basis = MoneyUnit.RUPEES, "indian_digit_grouping"
+        elif _WESTERN_GROUPING.search(num_text):
+            unit, basis = MoneyUnit.RUPEES, "western_digit_grouping"
+        elif (context_unit := _unit_from_words(context)) is not None:
+            unit, basis = context_unit, "context_unit_word"
+        elif value >= _RUPEE_MAGNITUDE_FLOOR:
+            unit, basis = MoneyUnit.RUPEES, "magnitude"
+        else:
+            unit, basis = MoneyUnit.UNKNOWN, "no_unit_marker"
+
+    if unit == MoneyUnit.UNKNOWN:
+        normalized_inr = None
+        value_cr = None
+        confidence = 0.0
+    else:
+        normalized_inr = value * RUPEES_PER[unit]
+        value_cr = round(normalized_inr / 1_00_00_000.0, 4)
+        confidence = 1.0 if basis == "explicit_unit_word" else 0.7
+
+    return {
+        "raw_value": text,
+        "value": value,
+        "unit": unit,
+        "basis": basis,
+        "normalized_inr": normalized_inr,
+        "value_cr": value_cr,
+        "confidence": confidence,
+    }
+
+
+def _extract_budget_detailed(pages: list[dict]) -> dict[str, Any]:
+    """
+    Extract the sanctioned budget, preserving the full normalization trail:
+
+        raw_value → unit → normalized_inr → value_cr, with page + evidence.
+
+    A candidate whose unit cannot be established is NOT converted. It is
+    recorded as an unresolved candidate and the scan continues, so a later
+    unit-qualified figure wins over an earlier bare number. If nothing resolves,
+    the caller gets value_cr=None plus the unresolved candidates — an honest
+    "could not determine" rather than a fabricated crore value.
+    """
     budget_regex = re.compile(
         r'(?:sanctioned\s+cost|total\s+project\s+cost|estimated\s+cost|project\s+cost'
         r'|contract\s+value|sanctioned\s+budget|cost\s+of\s+work|budget)'
-        r'[\s:\-=]+(?:rs\.?|inr|₹)?\s*([\d,]+(?:\.\d+)?)\s*(crore|cr|lakh|lac)?',
+        r'[\s:\-=]+((?:rs\.?|inr|₹)?\s*[\d,]+(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?)?',
         re.IGNORECASE
     )
     generic_cr_regex = re.compile(
-        r'(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d+)?)\s*(crore|cr)\b',
+        r'((?:rs\.?|inr|₹)\s*[\d,]+(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?)\b',
         re.IGNORECASE
     )
 
-    for p in pages:
-        txt = p.get("text", "")
-        m = budget_regex.search(txt)
-        if m:
-            val_str = m.group(1).replace(",", "")
-            unit = (m.group(2) or "cr").lower()
-            try:
-                val = float(val_str)
-                if "lakh" in unit or "lac" in unit:
-                    val /= 100.0
+    # Cost abstracts state the unit once, in the table title — "TOTAL PROJECT
+    # COST 102.62" under a heading reading "(Amount in Rs. Lakh)". The unit is
+    # declared for the page, not repeated on the line.
+    page_unit_declaration = re.compile(
+        r'(?:amount|figures?|cost|value|all\s+figures?|rs\.?|₹)\s*'
+        r'(?:are\s+)?(?:in|:)\s*(?:rs\.?\s*)?(crores?|cr\.?|lakhs?|lacs?)\b',
+        re.IGNORECASE,
+    )
+
+    unresolved: list[dict[str, Any]] = []
+
+    def _scan(regex: re.Pattern) -> Optional[dict[str, Any]]:
+        for p in pages:
+            txt = p.get("text", "")
+            declared = page_unit_declaration.search(txt)
+            page_unit = declared.group(1) if declared else ""
+            for m in regex.finditer(txt):
+                amount_text = m.group(1)
+                unit_word = m.group(2) or page_unit
                 snippet = txt[max(0, m.start() - 30): min(len(txt), m.end() + 50)].strip()
-                return val, p.get("page"), snippet
-            except ValueError:
-                pass
+                money = parse_inr(amount_text, unit_hint=unit_word, context=snippet)
+                if money is None:
+                    continue
+                record = {
+                    **money,
+                    "page": p.get("page"),
+                    "snippet": snippet,
+                    "extraction_method": _source_method(p),
+                }
+                if money["unit"] == MoneyUnit.UNKNOWN:
+                    if len(unresolved) < 5:
+                        unresolved.append(record)
+                    continue
+                return record
+        return None
 
-    for p in pages:
-        txt = p.get("text", "")
-        m = generic_cr_regex.search(txt)
-        if m:
-            val_str = m.group(1).replace(",", "")
-            try:
-                val = float(val_str)
-                if 0.1 <= val <= 100000.0:
-                    snippet = txt[max(0, m.start() - 30): min(len(txt), m.end() + 50)].strip()
-                    return val, p.get("page"), snippet
-            except ValueError:
-                pass
+    resolved = _scan(budget_regex) or _scan(generic_cr_regex)
 
-    return None, None, None
+    if resolved is None:
+        return {
+            "value_cr": None,
+            "page": None,
+            "snippet": None,
+            "raw_value": None,
+            "unit": MoneyUnit.UNKNOWN if unresolved else None,
+            "basis": "no_unit_marker" if unresolved else "not_found",
+            "normalized_inr": None,
+            "confidence": 0.0,
+            "extraction_method": None,
+            "unresolved_candidates": unresolved,
+            "reason": (
+                "Budget figures were found but none stated a unit (crore/lakh/rupees), "
+                "so no value could be normalized without guessing."
+                if unresolved else
+                "No sanctioned cost / project cost statement was found."
+            ),
+        }
+
+    return {**resolved, "unresolved_candidates": unresolved, "reason": None}
+
+
+def _extract_budget(pages: list[dict]) -> tuple[Optional[float], Optional[int], Optional[str]]:
+    """Extract sanctioned budget in Crore with page provenance (legacy tuple API)."""
+    detail = _extract_budget_detailed(pages)
+    return detail["value_cr"], detail["page"], detail["snippet"]
 
 
 def _extract_timeline_and_dates(pages: list[dict]) -> dict[str, Any]:
@@ -913,42 +1135,54 @@ def _extract_project_identifiers(pages: list[dict]) -> dict[str, Any]:
     }
 
 
-def _weightage_column(headers: list[str]) -> Optional[int]:
+MILESTONE_CONTEXT_RE = re.compile(
+    r"milestone|payment\s+schedule|schedule\s+of\s+payment|stage[\s\-]*wise"
+    r"|progress\s+schedule|physical\s+progress\s+schedule",
+    re.IGNORECASE,
+)
+
+
+def _weightage_column(headers: list[str], allow_bare_percent: bool = True) -> Optional[int]:
     """
-    Index of the weightage column, or None. Deliberately strict: BOQ tables
-    must not match, or they would be misread as milestone schedules.
+    Index of the weightage column, or None.
+
+    A bare "weight" is NOT enough. Engineering tables are full of weight
+    columns — "Weight of pipe + fluid" on a hanger-spacing schedule matched the
+    old substring test, and its rows were published as project milestones.
+    A weightage column must say so: "weightage", "physical weight", or a weight
+    column explicitly expressed as a percentage.
+
+    `allow_bare_percent` covers the weaker signal of a column headed just
+    "Percentage" or "(%)". Socio-economic survey tables ("Type of Occupation |
+    Percentage") match that too, so the caller only enables it once the table
+    has independent milestone evidence.
     """
-    for i, h in enumerate(headers):
-        if any(a in h for a in ("weightage", "weight", "physical")):
+    normalized = [re.sub(r"\s+", " ", (h or "").lower()).strip() for h in headers]
+
+    for i, h in enumerate(normalized):
+        if "weightage" in h or "physical" in h:
             return i
-        if h.strip() in ("%", "pct", "percent", "percentage") or "(%)" in h:
+        if re.search(r"\bweights?\b", h) and "%" in h:
             return i
+
+    if allow_bare_percent:
+        for i, h in enumerate(normalized):
+            if h in ("%", "pct", "percent", "percentage") or "(%)" in h:
+                return i
     return None
 
 
 def _amount_to_cr(raw: str, unit_hint: str = "") -> Optional[float]:
     """
-    Convert an amount cell to crore. `unit_hint` is the column header (or the
-    cell itself) and decides the unit whenever it names one. Failing that the
-    magnitude decides: a milestone value in crore is a small number, a raw
-    rupee figure is a large one.
-    """
-    cleaned = re.sub(r"[^\d.]", "", raw or "")
-    if not cleaned or cleaned == ".":
-        return None
-    try:
-        value = float(cleaned)
-    except ValueError:
-        return None
+    Convert an amount cell to crore, or None when the unit cannot be established.
 
-    hint = (unit_hint or "").lower()
-    if "crore" in hint or re.search(r"\bcr\b", hint):
-        return value
-    if "lakh" in hint or "lac" in hint:
-        return round(value / 100.0, 4)
-    if value >= 1_00_000:
-        return round(value / 1_00_00_000, 4)
-    return value
+    `unit_hint` is the column header (or the cell itself) and decides the unit
+    whenever it names one. Failing that, digit grouping and magnitude can still
+    prove the figure is in rupees. An unlabelled small number resolves to None
+    rather than being assumed to be crore — see parse_inr.
+    """
+    money = parse_inr(raw, unit_hint=unit_hint)
+    return money["value_cr"] if money else None
 
 
 def _parse_milestone_table(
@@ -956,13 +1190,22 @@ def _parse_milestone_table(
     page_num: Optional[int],
     total_budget_cr: Optional[float],
     method: Optional[str],
+    page_has_milestone_context: bool = False,
 ) -> list[dict]:
     """
     Parse a milestone / payment-schedule table into milestone records.
 
-    A table qualifies only if it names a milestone/stage column or carries a
-    weightage column — otherwise BOQ tables (item / description / amount) would
-    be picked up here as milestones.
+    Qualification requires POSITIVE evidence that this is a milestone schedule,
+    because "has a percentage column" describes half the tables in a real DPR —
+    occupational surveys, traffic counts, pavement design charts. One of:
+
+      1. a milestone/stage column, or
+      2. an explicit weightage column, or
+      3. a bare percentage column, but only when the page talks about a
+         milestone/payment schedule AND the table also carries a money column.
+
+    Without this, a socio-economic survey ("Temple | 13 | 39.4%") and a pipe
+    hanger schedule both parse as project milestones — which is what they did.
     """
     headers = [str(h or "").lower().strip() for h in (getattr(table, "headers", None) or [])]
     rows = getattr(table, "rows", None) or []
@@ -980,11 +1223,20 @@ def _parse_milestone_table(
     if id_col is None:
         id_col = _col("sr", "s.no", "serial", "no.")
 
-    pct_col = _weightage_column(headers)
-    if not is_named_milestone_table and pct_col is None:
+    amt_col = _col("amount", "value", "financial", "cost", "payment")
+
+    explicit_pct_col = _weightage_column(headers, allow_bare_percent=False)
+    bare_pct_col = _weightage_column(headers, allow_bare_percent=True)
+
+    if is_named_milestone_table:
+        pct_col = bare_pct_col
+    elif explicit_pct_col is not None:
+        pct_col = explicit_pct_col
+    elif bare_pct_col is not None and page_has_milestone_context and amt_col is not None:
+        pct_col = bare_pct_col
+    else:
         return []
 
-    amt_col = _col("amount", "value", "financial", "cost", "payment")
     if pct_col is None and amt_col is None:
         return []
 
@@ -1034,6 +1286,16 @@ def _parse_milestone_table(
             "evidence_snippet": " | ".join(str(c or "") for c in row)[:300],
             "extraction_method": method,
         })
+
+    # A milestone schedule apportions 100% of the work. A table whose own
+    # percentages total well past that is measuring something else — a survey
+    # breakdown counted per category, a chart with repeated column headings.
+    # Publishing nothing is correct; publishing it as the project's promise
+    # is not.
+    explicit_pcts = [r["physical_weightage_pct"] for r in out if r["physical_weightage_pct"] is not None]
+    if len(explicit_pcts) >= 2 and sum(explicit_pcts) > 110.0:
+        return []
+
     return out
 
 
@@ -1099,9 +1361,19 @@ def _extract_milestones(pages: list[dict], total_budget_cr: Optional[float]) -> 
 
     # ── Source 1: structured milestone tables (authoritative) ─────────────────
     for p in pages:
-        for table in (p.get("tables") or []):
+        tables = p.get("tables") or []
+        if not tables:
+            continue
+        # A bare "%" column only counts as weightage where the page itself is
+        # talking about a milestone or payment schedule.
+        page_has_milestone_context = bool(MILESTONE_CONTEXT_RE.search(p.get("text", "") or ""))
+        for table in tables:
             for record in _parse_milestone_table(
-                table, p.get("page"), total_budget_cr, _source_method(p, table=True)
+                table,
+                p.get("page"),
+                total_budget_cr,
+                _source_method(p, table=True),
+                page_has_milestone_context=page_has_milestone_context,
             ):
                 _add(record)
 
@@ -1223,6 +1495,191 @@ def _extract_milestones(pages: list[dict], total_budget_cr: Optional[float]) -> 
     return milestones
 
 
+BOQ_COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
+    "item": ("item no", "item", "sl no", "sl.", "s. no", "s.no", "sr no", "sr.", "serial", "code"),
+    "description": ("description", "particular", "work item", "item of work", "nomenclature", "component"),
+    "quantity": ("quantity", "qty", "quantum", "approx. quantity", "approx quantity", "nos."),
+    "unit": ("unit", "uom", "u.o.m"),
+    "rate": ("rate", "unit rate", "rate in", "rate ("),
+    "amount": ("amount", "total cost", "total amount", "cost in", "value", "total"),
+}
+
+
+def _is_descriptive(text: str) -> bool:
+    """
+    True when a cell names something rather than just carrying digits.
+    A BOQ line item describes a work item; "3" does not.
+    """
+    value = str(text or "").strip()
+    letters = sum(1 for ch in value if ch.isalpha())
+    return letters >= 3
+
+
+def _numeric_cell(raw: str) -> Optional[float]:
+    """Numeric value of a table cell, or None when it is not a plain number."""
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    if not re.fullmatch(r"[\s₹rRsS.,()\-\d]+", text):
+        return None
+    cleaned = re.sub(r"[^\d.\-]", "", text)
+    if not cleaned or cleaned in ("-", ".", "-."):
+        return None
+    try:
+        return float(cleaned)
+    except ValueError:
+        return None
+
+
+def _flatten_header_cell(cell: Any) -> str:
+    """'Rate In\\n(Rs.)' → 'rate in (rs.)'. Multi-line headers are the norm."""
+    return re.sub(r"\s+", " ", str(cell or "").replace("\n", " ")).strip().lower()
+
+
+def _header_alias_score(cells: list[str]) -> int:
+    return sum(
+        1 for aliases in BOQ_COLUMN_ALIASES.values()
+        if any(any(alias in c for alias in aliases) for c in cells)
+    )
+
+
+def _resolve_boq_header(table: Any) -> tuple[list[str], list[list[str]]]:
+    """
+    Find the real header row and return (headers, data_rows).
+
+    Row 0 was previously assumed to be the header. Real BOQ tables open with a
+    merged title ("BILL OF QUANTITIES — PACKAGE II"), a blank spacer, or a
+    two-line header, so that assumption silently produced a header of junk and
+    the column aliases never matched anything.
+    """
+    raw_headers = [_flatten_header_cell(h) for h in (getattr(table, "headers", None) or [])]
+    raw_rows = [[str(c or "") for c in row] for row in (getattr(table, "rows", None) or [])]
+
+    candidates: list[tuple[int, list[str], list[list[str]]]] = []
+    if raw_headers:
+        candidates.append((_header_alias_score(raw_headers), raw_headers, raw_rows))
+
+    # Try the first two data rows as the header instead.
+    for idx in range(min(2, len(raw_rows))):
+        cells = [_flatten_header_cell(c) for c in raw_rows[idx]]
+        candidates.append((_header_alias_score(cells), cells, raw_rows[idx + 1:]))
+
+    # A two-line header: join row 0 of the data with the declared header.
+    if raw_headers and raw_rows:
+        merged = [
+            _flatten_header_cell(f"{h} {c}")
+            for h, c in zip(raw_headers, list(raw_rows[0]) + [""] * len(raw_headers))
+        ]
+        candidates.append((_header_alias_score(merged), merged, raw_rows[1:]))
+
+    score, headers, rows = max(candidates, key=lambda c: c[0], default=(0, [], []))
+    return headers, rows
+
+
+_MONEY_HEADER_RE = re.compile(r"rate|amount|cost|price|rs\.?|₹|inr|value|lakh|crore", re.IGNORECASE)
+
+
+def _boq_columns(
+    headers: list[str], rows: list[list[str]], allow_content_inference: bool = True
+) -> tuple[Optional[dict[str, Optional[int]]], str]:
+    """
+    Map BOQ roles onto column indices.
+
+    First by header alias. Failing that, by content: among the columns that are
+    predominantly numeric, find the (quantity, rate, amount) triple that
+    actually satisfies qty × rate = amount on most rows. Dpr3 carries 160 tables
+    and not one of them names a quantity column, so header matching alone can
+    never read its schedules.
+    """
+    columns: dict[str, Optional[int]] = {
+        name: next(
+            (i for i, header in enumerate(headers) if any(alias in header for alias in aliases)),
+            None,
+        )
+        for name, aliases in BOQ_COLUMN_ALIASES.items()
+    }
+    if all(columns[k] is not None for k in ("quantity", "rate", "amount")):
+        return columns, "header_alias"
+
+    # "Three numeric columns where a × b = c" also describes a ventilation
+    # schedule (285 CFM × 10 air changes = 2850). Content inference is only
+    # allowed once something says this table is about money.
+    if not allow_content_inference:
+        return None, "none"
+
+    if not rows:
+        return None, "none"
+
+    width = max((len(r) for r in rows), default=0)
+    if width < 3:
+        return None, "none"
+
+    numeric: dict[int, list[Optional[float]]] = {}
+    for col in range(width):
+        values = [_numeric_cell(r[col]) if col < len(r) else None for r in rows]
+        if sum(1 for v in values if v is not None and v > 0) >= max(2, int(0.5 * len(rows))):
+            numeric[col] = values
+
+    if len(numeric) < 3:
+        return None, "none"
+
+    best: Optional[tuple[float, int, int, int]] = None
+    for q_col, q_vals in numeric.items():
+        for r_col, r_vals in numeric.items():
+            if r_col == q_col:
+                continue
+            for a_col, a_vals in numeric.items():
+                if a_col in (q_col, r_col):
+                    continue
+                checked = agreed = 0
+                for q, r, a in zip(q_vals, r_vals, a_vals):
+                    if q is None or r is None or a is None or a <= 0:
+                        continue
+                    checked += 1
+                    if abs(q * r - a) <= max(0.05 * a, 1.0):
+                        agreed += 1
+                if checked >= 2:
+                    ratio = agreed / checked
+                    if ratio >= 0.6 and (best is None or ratio > best[0]):
+                        best = (ratio, q_col, r_col, a_col)
+
+    if best is None:
+        return None, "none"
+
+    _ratio, q_col, r_col, a_col = best
+
+    # The inferred "amount" column has to look like money. A land-acquisition
+    # schedule ("Vairiguri | 0.608 | 1.280 | 0.650 | 0.050") also contains a
+    # numeric triple that multiplies out, but those are hectares. Either the
+    # column says it holds money, or its magnitudes have to be rupee-sized.
+    amount_header = headers[a_col] if a_col < len(headers) else ""
+    amount_values = [v for v in numeric[a_col] if v is not None and v > 0]
+    header_says_money = bool(_MONEY_HEADER_RE.search(amount_header))
+    magnitude_says_money = bool(amount_values) and statistics.median(amount_values) >= 1000.0
+    if not (header_says_money or magnitude_says_money):
+        return None, "none"
+
+    # A bill of QUANTITIES measures work in units — cum, sqm, rm, nos, MT.
+    # A land-acquisition schedule (village | chainage | area | rate | cost) is a
+    # priced table with no unit of measurement, and it is not a BOQ: counting it
+    # as one produced a reconciliation FAIL against the sanctioned budget and a
+    # defect score for a document that had done nothing wrong.
+    if columns.get("unit") is None:
+        return None, "none"
+    text_cols = [c for c in range(width) if c not in numeric]
+    columns["quantity"], columns["rate"], columns["amount"] = q_col, r_col, a_col
+    if columns["description"] is None:
+        # The widest non-numeric column is the description.
+        columns["description"] = max(
+            text_cols,
+            key=lambda c: sum(len(r[c]) for r in rows if c < len(r)),
+            default=None,
+        )
+    if columns["description"] is None:
+        return None, "none"
+    return columns, "inferred_from_content"
+
+
 def _extract_boq_items(pages: list[dict]) -> tuple[list[dict], str]:
     """
     Extract BOQ line items.
@@ -1248,69 +1705,107 @@ def _extract_boq_items(pages: list[dict]) -> tuple[list[dict], str]:
         re.IGNORECASE | re.MULTILINE
     )
 
-    boq_page_found = False
-    # Look for BOQ section header
-    boq_pages = [p for p in pages if any(
-        kw in p.get("text","").lower()
-        for kw in ["bill of quantities", "boq", "schedule of quantities", "schedule of rates"]
-    )]
+    # A page naming the schedule tells us a BOQ EXISTS. It does not tell us the
+    # BOQ is on that page — in a real DPR the narrative references it chapters
+    # away from the annexure that holds it. The old code searched only these
+    # pages and so never saw the one parseable rate schedule in a 716-page DPR.
+    # Keyword pages now decide completeness semantics only; every table on every
+    # page is examined and judged on its own shape.
+    boq_section_seen = any(
+        kw in p.get("text", "").lower()
+        for p in pages
+        for kw in ("bill of quantities", "boq", "schedule of quantities", "schedule of rates")
+    )
+    boq_page_found = boq_section_seen
 
-    search_pages = boq_pages if boq_pages else pages
-
-    for p in search_pages:
+    for p in pages:
         txt = p.get("text", "")
         pn = p.get("page")
+        page_is_boq_context = any(
+            kw in txt.lower()
+            for kw in ("bill of quantities", "boq", "schedule of quantities", "schedule of rates")
+        )
         items_before_tables = len(boq)
 
         # Prefer normalized table cells over reconstructed text when available.
         for table in p.get("tables", []):
-            headers = [h.lower().strip() for h in table.headers]
-            rows = table.rows
-            column_aliases = {
-                "item": ("item", "item no", "sr", "s.no", "serial"),
-                "description": ("description", "particular", "work item"),
-                "quantity": ("quantity", "qty"),
-                "unit": ("unit", "uom"),
-                "rate": ("rate", "unit rate"),
-                "amount": ("amount", "total"),
-            }
-            columns = {
-                name: next((i for i, header in enumerate(headers) if any(alias in header for alias in aliases)), None)
-                for name, aliases in column_aliases.items()
-            }
-            if columns["quantity"] is None or columns["rate"] is None or columns["amount"] is None:
+            headers, rows = _resolve_boq_header(table)
+            if not headers or not rows:
                 continue
-            for row in rows:
-                try:
-                    def cell(name: str) -> str:
-                        index = columns[name]
-                        return row[index].strip() if index is not None and index < len(row) else ""
 
-                    qty = float(re.sub(r"[^\d.\-]", "", cell("quantity")))
-                    rate = float(re.sub(r"[^\d.\-]", "", cell("rate")))
-                    amount = float(re.sub(r"[^\d.\-]", "", cell("amount")))
-                    description = cell("description")
-                    if not description:
-                        continue
-                    boq.append({
-                        "item_id": cell("item") or str(len(boq) + 1),
-                        "description": description[:150],
-                        "quantity": qty,
-                        "unit": cell("unit"),
-                        "rate": rate,
-                        "amount": amount,
-                        # The header names the currency unit ("Amount (Rs Lakh)"),
-                        # so record an authoritative crore value while we still
-                        # have it — the aggregate check would otherwise have to
-                        # guess the unit from magnitude alone.
-                        "amount_cr": _amount_to_cr(cell("amount"), headers[columns["amount"]]),
-                        "source_page": pn,
-                        "evidence_snippet": " | ".join(row)[:300],
-                        "extraction_method": "table",
-                    })
-                    boq_page_found = True
-                except (ValueError, IndexError):
+            has_money_signal = page_is_boq_context or any(_MONEY_HEADER_RE.search(h) for h in headers)
+            columns, column_basis = _boq_columns(
+                headers, rows, allow_content_inference=has_money_signal
+            )
+            if columns is None:
+                continue
+
+            parsed_rows: list[dict] = []
+            arithmetic_ok = 0
+            arithmetic_checked = 0
+
+            for row in rows:
+                def cell(name: str) -> str:
+                    index = columns.get(name)
+                    if index is None or index >= len(row):
+                        return ""
+                    return re.sub(r"\s+", " ", str(row[index] or "")).strip()
+
+                qty = _numeric_cell(cell("quantity"))
+                rate = _numeric_cell(cell("rate"))
+                amount = _numeric_cell(cell("amount"))
+                description = cell("description")
+
+                if qty is None or rate is None or amount is None:
                     continue
+                if qty <= 0 or rate <= 0 or amount <= 0:
+                    continue
+                # A description that is itself a number is a spilled column, and
+                # a row repeating the header is a page-break artefact.
+                if not _is_descriptive(description):
+                    continue
+                if description.lower() in headers:
+                    continue
+
+                arithmetic_checked += 1
+                if abs(qty * rate - amount) <= max(0.05 * amount, 1.0):
+                    arithmetic_ok += 1
+
+                amount_header = headers[columns["amount"]] if columns.get("amount") is not None else ""
+                money = parse_inr(cell("amount"), unit_hint=amount_header)
+                parsed_rows.append({
+                    "item_id": cell("item") or str(len(boq) + len(parsed_rows) + 1),
+                    "description": description[:150],
+                    "quantity": qty,
+                    "unit": cell("unit"),
+                    "rate": rate,
+                    "amount": amount,
+                    # The header names the currency unit ("Amount (Rs Lakh)"),
+                    # so record an authoritative crore value while we still
+                    # have it — the aggregate check would otherwise have to
+                    # guess the unit from magnitude alone.
+                    "amount_cr": money["value_cr"] if money else None,
+                    "amount_unit": money["unit"] if money else MoneyUnit.UNKNOWN,
+                    "amount_unit_basis": money["basis"] if money else None,
+                    "source_page": pn,
+                    "evidence_snippet": " | ".join(str(c or "") for c in row)[:300],
+                    "extraction_method": "table",
+                    "column_basis": column_basis,
+                })
+
+            if not parsed_rows:
+                continue
+
+            # Columns named by an explicit header are trusted as declared.
+            # Columns inferred from cell content have to prove themselves:
+            # qty × rate must reconcile on most rows, or this is a survey table
+            # with three numeric columns rather than a rate schedule.
+            if column_basis == "inferred_from_content":
+                if arithmetic_checked == 0 or (arithmetic_ok / arithmetic_checked) < 0.6:
+                    continue
+
+            boq.extend(parsed_rows)
+            boq_page_found = True
 
         # The page text already contains the pipe-joined rendering of every
         # table on this page, so running the text regexes after a successful
@@ -1322,11 +1817,35 @@ def _extract_boq_items(pages: list[dict]) -> tuple[list[dict], str]:
         # Pipe-delimited rows
         pipe_items_before = len(boq)
         for m in boq_pipe_regex.finditer(txt):
-            boq_page_found = True
             try:
                 qty = float(m.group(3).replace(",", ""))
                 rate = float(m.group(5).replace(",", ""))
                 amount = float(m.group(6).replace(",", ""))
+                # Text-derived rows are now scanned across the whole document
+                # rather than a keyword-filtered subset, so they must earn their
+                # place: either the page announces a schedule, or the row's own
+                # arithmetic reconciles.
+                # A text-derived row has to reconcile. The only relaxation is
+                # on a page that announces a schedule, and even there the amount
+                # must be a real sum of money — an emission-factor row
+                # ("Bharat Stage-VI | 1 | 0.10 | 0.06 | 0.0045") is neither.
+                # Relative tolerance only. An absolute floor made every
+                # tiny-number row (emission factors, ratios) reconcile by
+                # default: "Bharat Stage-VI | 1 | 0.10 | 0.06 | 0.0045".
+                if abs(qty * rate - amount) > 0.05 * amount and not (
+                    page_is_boq_context and amount >= 1000.0
+                ):
+                    continue
+                # "4 | 3 | 2 | 6 | 5 | 10" is a grid of numbers, not a priced
+                # item of work. A BOQ line names what is being built.
+                if not _is_descriptive(m.group(2)):
+                    continue
+                # A row of zeros satisfies qty x rate = amount trivially — that
+                # is a traffic-count row ("3 Axle truck | 0.000 | 0 | 0.000"),
+                # not a priced item.
+                if qty <= 0 or rate <= 0 or amount <= 0:
+                    continue
+                boq_page_found = True
                 boq.append({
                     "item_id": m.group(1).strip(),
                     "description": m.group(2).strip()[:150],
@@ -1346,11 +1865,19 @@ def _extract_boq_items(pages: list[dict]) -> tuple[list[dict], str]:
         # soon as any one page matched the pipe format).
         if len(boq) == pipe_items_before:
             for m in boq_space_regex.finditer(txt):
-                boq_page_found = True
                 try:
                     qty = float(m.group(3).replace(",", ""))
                     rate = float(m.group(5).replace(",", ""))
                     amount = float(m.group(6).replace(",", ""))
+                    if abs(qty * rate - amount) > 0.05 * amount and not (
+                        page_is_boq_context and amount >= 1000.0
+                    ):
+                        continue
+                    if not _is_descriptive(m.group(2)):
+                        continue
+                    if qty <= 0 or rate <= 0 or amount <= 0:
+                        continue
+                    boq_page_found = True
                     boq.append({
                         "item_id": m.group(1).strip(),
                         "description": m.group(2).strip()[:150],
@@ -1374,76 +1901,232 @@ def _extract_boq_items(pages: list[dict]) -> tuple[list[dict], str]:
             unique.append(item)
     boq = unique
 
-    # Determine completeness
-    if not boq_page_found and not boq:
-        completeness = "NO_BOQ"
-    elif boq_page_found and not boq:
+    # Determine completeness.
+    #
+    # NO_BOQ is a claim that the document HAS no bill of quantities. It must not
+    # be used for "there is one and we failed to read it" — the previous code
+    # only ever set boq_page_found on a successful parse, making UNREADABLE_BOQ
+    # unreachable and reporting NO_BOQ about a DPR that names its BOQ on 28
+    # pages. That difference decides whether the authority chases a contractor
+    # or chases a scanner.
+    if boq:
+        completeness = "PARTIAL" if len(boq) < 3 else "COMPLETE"
+    elif boq_section_seen:
         completeness = "UNREADABLE_BOQ"
-    elif boq and len(boq) < 3:
-        completeness = "PARTIAL"
     else:
-        completeness = "COMPLETE"
+        completeness = "NO_BOQ"
 
     return boq, completeness
 
 
-def _extract_technical_facts(pages: list[dict]) -> dict[str, Any]:
+# Physically possible ranges. A regex match outside its field's range is not a
+# reading of that field — it is the regex landing on some other number. Without
+# this, "bridges with additional two lane: 5 Nos." was published as lanes=5 and
+# a road DPR acquired a built-up area, each carrying a confident page citation.
+FACT_PLAUSIBLE_RANGES: dict[str, tuple[float, float]] = {
+    "carriageway_width_m": (3.0, 40.0),
+    "lanes": (1, 12),
+    "road_width_m": (3.0, 100.0),
+    "lane_width_m": (2.5, 5.5),
+    "design_speed_kmph": (20, 160),
+    "project_length_km": (0.05, 2000.0),
+    "design_life_years": (5, 120),
+    "pavement_thickness_mm": (50, 1500),
+    "shoulder_width_m": (0.5, 10.0),
+    "cbr_pct": (1.0, 30.0),
+    "msa": (0.1, 500.0),
+    "superelevation_pct": (1.0, 10.0),
+    "vertical_clearance_m": (2.0, 20.0),
+    "building_height_m": (2.0, 400.0),
+    "floor_count": (1, 150),
+    "far": (0.1, 20.0),
+    "plot_area_sqm": (10.0, 10_000_000.0),
+    "built_up_area_sqm": (10.0, 10_000_000.0),
+    "setback_front_m": (0.5, 50.0),
+    "setback_rear_m": (0.5, 50.0),
+    "setback_side_m": (0.5, 50.0),
+    "staircase_width_m": (0.75, 10.0),
+    "corridor_width_m": (0.75, 15.0),
+    "bridge_span_m": (2.0, 3000.0),
+    "girder_depth_m": (0.2, 15.0),
+    "min_sewer_diameter_mm": (75, 4000),
+    "peak_discharge_lps": (0.1, 100000.0),
+    "basic_wind_speed_mps": (20.0, 80.0),
+    "seismic_zone_factor": (0.01, 0.5),
+    "importance_factor": (1.0, 2.0),
+    "response_reduction_factor": (1.0, 6.0),
+    "reinforcement_grade_mpa": (200.0, 700.0),
+    "site_altitude_m": (0.0, 6000.0),
+    "staircase_count": (1, 60),
+    "lift_well_count": (1, 60),
+}
+
+# Fields that only mean something for a given kind of project. A road DPR has
+# no floor-area ratio; matching one means the regex found somebody else's number.
+FACT_PROJECT_TYPES: dict[str, tuple[str, ...]] = {
+    "carriageway_width_m": ("road",), "lanes": ("road",), "road_width_m": ("road",),
+    "lane_width_m": ("road",), "design_speed_kmph": ("road",), "pavement_thickness_mm": ("road",),
+    "shoulder_width_m": ("road",), "pavement_design": ("road",), "cbr_pct": ("road",),
+    "msa": ("road",), "superelevation_pct": ("road",),
+    "building_height_m": ("building",), "floor_count": ("building",), "far": ("building",),
+    "plot_area_sqm": ("building",), "built_up_area_sqm": ("building",),
+    "setback_front_m": ("building",), "setback_rear_m": ("building",), "setback_side_m": ("building",),
+    "staircase_width_m": ("building",), "corridor_width_m": ("building",),
+    "staircase_count": ("building",), "lift_well_count": ("building",),
+    "bridge_span_m": ("bridge",), "girder_depth_m": ("bridge",),
+    "min_sewer_diameter_mm": ("drainage",), "peak_discharge_lps": ("drainage",),
+}
+
+# Sentence fragments that are grammar, not specifications.
+_TEXT_FACT_REJECT_PREFIX = re.compile(
+    r"^(?:has|have|had|is|are|was|were|been|being|shall|will|would|should|may|can"
+    r"|do|does|did|the\s+same|as\s+per|@|and|or|of|to|for|in|on|with)\b",
+    re.IGNORECASE,
+)
+# "M30 concrete ... or as per drawings" still states M30 — only reject a value
+# that is nothing but a deferral.
+_TEXT_FACT_REJECT_CONTAINS = re.compile(
+    r"whichever|shall\s+be\s+as\s+(?:per|directed)|see\s+(?:table|clause)|\.{3,}|_{3,}",
+    re.IGNORECASE,
+)
+# "4.70 – 9.00m" is a range, not a value.
+_VALUE_RANGE_RE = re.compile(r"^\s*[–\-—to]{1,2}\s*(\d+(?:\.\d+)?)", re.IGNORECASE)
+
+
+def _fact_applies_to(field: str, project_type: Optional[str]) -> bool:
+    if not project_type:
+        return True
+    allowed = FACT_PROJECT_TYPES.get(field)
+    return True if allowed is None else project_type.lower() in allowed
+
+
+def _fact_in_range(field: str, value: Any) -> bool:
+    bounds = FACT_PLAUSIBLE_RANGES.get(field)
+    if bounds is None or not isinstance(value, (int, float)):
+        return True
+    return bounds[0] <= float(value) <= bounds[1]
+
+
+def _extract_technical_facts(
+    pages: list[dict],
+    project_type: Optional[str] = None,
+    source_override: Optional[str] = None,
+) -> dict[str, Any]:
     """
     Extract technical parameters across Road, Bridge, Building, and Drainage domains.
     Each extracted fact retains page provenance: {field: {"value": v, "page": n, "snippet": s}}.
+
+    A candidate is only accepted if it is plausible for its field and relevant
+    to `project_type` (None = extract everything, used by multi-sector tests).
+    Where a second, materially different value for the same field appears
+    elsewhere, the fact is marked ambiguous and carries the alternative rather
+    than silently presenting the first match as settled fact.
+
+    `source_override` stamps the extraction_method — used by the diagram-OCR
+    pass so text recovered from a drawing is never mistaken for body text.
     """
     facts: dict[str, Any] = {}
 
+    def _record_alternative(field: str, value: Any, page: Any, snippet: str) -> None:
+        existing = facts.get(field)
+        if not existing or existing.get("value") == value:
+            return
+        try:
+            base = abs(float(existing["value"]))
+            differs = abs(float(value) - float(existing["value"])) > max(0.2 * base, 1e-9)
+        except (TypeError, ValueError):
+            differs = str(value) != str(existing["value"])
+        if not differs:
+            return
+        alternatives = existing.setdefault("alternatives", [])
+        if len(alternatives) < 3 and all(a["value"] != value for a in alternatives):
+            alternatives.append({"value": value, "page": page, "snippet": snippet})
+            existing["ambiguous"] = True
+
     def _find_fact(pages, patterns: list[str], field: str, converter=float, unit_expected=""):
+        if not _fact_applies_to(field, project_type):
+            return
         for pattern in patterns:
             regex = re.compile(pattern, re.IGNORECASE)
             for p in pages:
                 txt = p.get("text", "")
-                m = regex.search(txt)
-                if m:
+                for m in regex.finditer(txt):
                     matched_val = next((g for g in m.groups() if g is not None), None)
-                    if matched_val is not None:
-                        try:
-                            val = converter(matched_val.replace(",", ""))
-                            snippet = txt[max(0, m.start() - 30): min(len(txt), m.end() + 40)].strip()
-                            facts[field] = {
-                                "value": val,
-                                "page": p.get("page"),
-                                "snippet": snippet,
-                                "unit": unit_expected,
-                                "extraction_method": _source_method(p),
-                            }
-                            return
-                        except (ValueError, IndexError):
-                            pass
+                    if matched_val is None:
+                        continue
+                    try:
+                        val = converter(matched_val.replace(",", ""))
+                    except (ValueError, IndexError):
+                        continue
+                    if not _fact_in_range(field, val):
+                        continue
 
-    def _find_text_fact(patterns: list[str], field: str):
+                    snippet = txt[max(0, m.start() - 30): min(len(txt), m.end() + 40)].strip()
+                    if field in facts:
+                        _record_alternative(field, val, p.get("page"), snippet)
+                        continue
+
+                    record = {
+                        "value": val,
+                        "page": p.get("page"),
+                        "snippet": snippet,
+                        "unit": unit_expected,
+                        "extraction_method": source_override or _source_method(p),
+                    }
+                    # "Total Formation Width: 4.70 – 9.00m" states a range. Keep
+                    # the low value but say so, instead of reporting 4.70 as the
+                    # formation width.
+                    tail = txt[m.end(): m.end() + 24]
+                    range_match = _VALUE_RANGE_RE.match(tail)
+                    if range_match:
+                        try:
+                            upper = float(range_match.group(1))
+                            if upper > val:
+                                record["value_range"] = [val, upper]
+                                record["ambiguous"] = True
+                        except ValueError:
+                            pass
+                    facts[field] = record
+
+    def _find_text_fact(patterns: list[str], field: str, vocabulary: tuple[str, ...] = ()):
+        if not _fact_applies_to(field, project_type):
+            return
         for pattern in patterns:
             regex = re.compile(pattern, re.IGNORECASE)
             for page in pages:
                 text = page.get("text", "")
-                match = regex.search(text)
-                if match:
+                for match in regex.finditer(text):
                     value = next((group for group in match.groups() if group), match.group(0)).strip()
-                    if "....." in value:
+                    value = re.sub(r"\s+", " ", value)
+                    if "....." in value or len(value) < 2:
+                        continue
+                    if _TEXT_FACT_REJECT_PREFIX.match(value) or _TEXT_FACT_REJECT_CONTAINS.search(value):
+                        continue
+                    if vocabulary and not any(term in value.lower() for term in vocabulary):
+                        continue
+                    if field in facts:
                         continue
                     facts[field] = {
                         "value": value[:200],
                         "page": page.get("page"),
                         "snippet": text[max(0, match.start() - 30):match.end() + 40].strip(),
                         "unit": "",
-                        "extraction_method": _source_method(page),
+                        "extraction_method": source_override or _source_method(page),
                     }
                     return
 
     # ── 1. Highway & Road Parameters ──────────────────────────────────────────
     _find_fact(pages, [
-        r'(?:carriageway\s+width|width\s+of\s+carriageway|carriageway)[\s:\-=]+(\d+(?:\.\d+)?)\s*(?:m|meter|metre)?',
+        # The unit is mandatory: "Carriageway: 3.70 - Road Cross Sections: 6.00m"
+        # was otherwise read as a 3.7 m carriageway.
+        r'(?:carriageway\s+width|width\s+of\s+carriageway|carriageway)[\s:\-=]+(\d+(?:\.\d+)?)\s*(?:m\b|meter|metre)',
         r'(\d+(?:\.\d+)?)\s*m\s*(?:wide\s+)?carriageway',
     ], "carriageway_width_m", float, "m")
 
     _find_fact(pages, [
-        r'(?:number\s+of\s+lanes|lane\s+configuration|lanes?)[\s:\-=]+(\d+)',
+        # A bare "lane:" matched "bridges with additional two lane: 5 Nos."
+        # and published 5 bridges as 5 lanes.
+        r'(?:number\s+of\s+lanes|no\.?\s+of\s+lanes|lane\s+configuration)[\s:\-=]+(\d+)',
         r'(\d+)\s*[-–]?\s*lane\b',
     ], "lanes", int, "lanes")
 
@@ -1523,7 +2206,12 @@ def _extract_technical_facts(pages: list[dict]) -> dict[str, Any]:
     _find_fact(pages, [r'(?:basic\s+wind\s+speed)[^\d]{0,20}(\d+(?:\.\d+)?)\s*m/sec'], "basic_wind_speed_mps", float, "m/s")
     _find_fact(pages, [r'(?:seismic\s+zone\s+factor)[^\d]{0,20}(\d+(?:\.\d+)?)'], "seismic_zone_factor", float, "")
     _find_fact(pages, [r'(?:importance\s+factor)[^\d]{0,20}(\d+(?:\.\d+)?)'], "importance_factor", float, "")
-    _find_text_fact([r'(?:soil\s+type)[\s:=]+([^\n\r]+)'], "soil_type")
+    _find_text_fact(
+        [r'(?:soil\s+type)[\s:=]+([^\n\r]+)'], "soil_type",
+        vocabulary=("hard", "soft", "medium", "rock", "clay", "sand", "silt", "loam",
+                    "cotton", "gravel", "murum", "alluvial", "laterite",
+                    "type i", "type ii", "type iii"),
+    )
     _find_fact(pages, [r'(?:response\s+reduction\s+factor)[^\d]{0,20}(\d+(?:\.\d+)?)'], "response_reduction_factor", float, "")
     _find_text_fact([r'(?:RCC\s+GRADE)[\s:=]+([^\n\r]+)'], "rcc_grade")
     _find_fact(pages, [r'(?:reinft\s+steel\s+grade)[^\d]{0,20}(\d+(?:\.\d+)?)'], "reinforcement_grade_mpa", float, "MPa")
@@ -1570,6 +2258,70 @@ def _extract_technical_facts(pages: list[dict]) -> dict[str, Any]:
 # SUBSYSTEM 3B: DETERMINISTIC 0–100 RISK SCORING & RECOMMENDATION ENGINE
 # ══════════════════════════════════════════════════════════════════════════════
 
+def extract_facts_from_diagrams(
+    pages: list[dict],
+    project_type: Optional[str] = None,
+) -> dict[str, Any]:
+    """
+    Run the SAME fact extraction over text recovered from figures and drawings.
+
+    The diagram OCR pass already existed and already worked — it just fed
+    nothing. Its output was counted in the metadata and then dropped, because
+    every extractor reads page["text"] and the diagram text lives under its own
+    key, deliberately kept out of the body text so drawing callouts cannot
+    corrupt the budget and BOQ regexes.
+
+    So it enters here instead: same patterns, same plausibility gates, its own
+    page-numbered provenance, and stamped OCR_DIAGRAM so a value read off a
+    cross-section drawing is never mistaken for one stated in the text.
+    """
+    diagram_pages = [
+        {
+            "page": p.get("page"),
+            "text": p.get("diagram_text") or "",
+            "extraction_method": "OCR_DIAGRAM",
+        }
+        for p in pages
+        if (p.get("diagram_text") or "").strip()
+    ]
+    if not diagram_pages:
+        return {}
+    return _extract_technical_facts(
+        diagram_pages, project_type=project_type, source_override="OCR_DIAGRAM"
+    )
+
+
+def merge_diagram_facts(
+    facts: dict[str, Any], diagram_facts: dict[str, Any]
+) -> tuple[dict[str, Any], list[str]]:
+    """
+    Fill gaps from diagram OCR without ever overwriting native text.
+
+    Precedence: native text > native table > page OCR > diagram OCR. Where the
+    drawing disagrees with a fact already read from the text, the text stands
+    and the drawing's value is attached as an alternative, flagged ambiguous —
+    a conflict between the specification and the drawing is exactly the kind of
+    thing a reviewer should see rather than have silently resolved.
+    """
+    filled: list[str] = []
+    for field, record in diagram_facts.items():
+        existing = facts.get(field)
+        if existing is None:
+            facts[field] = record
+            filled.append(field)
+        elif existing.get("value") != record.get("value"):
+            alternatives = existing.setdefault("alternatives", [])
+            if len(alternatives) < 3:
+                alternatives.append({
+                    "value": record.get("value"),
+                    "page": record.get("page"),
+                    "snippet": record.get("snippet"),
+                    "extraction_method": "OCR_DIAGRAM",
+                })
+                existing["ambiguous"] = True
+    return facts, filled
+
+
 def calculate_deterministic_risk_score(
     cost_variance_pct: Optional[float],
     boq_completeness: str,
@@ -1577,74 +2329,94 @@ def calculate_deterministic_risk_score(
     clearance_findings: list[dict],
 ) -> dict[str, Any]:
     """
-    Algorithmic 0–100 Multi-Dimensional Risk Scoring Engine:
-      1. Cost Integrity Risk (Max 40 points):
-         - BOQ completeness level (NO_BOQ: 25 pts, PARTIAL: 15 pts, UNREADABLE: 20 pts, COMPLETE: 0 pts)
-         - BOQ rate/budget variance > 10%: +15 pts
-      2. Technical Completeness Risk (Max 30 points):
-         - Mandatory rule violations (FAIL): +10 pts each
-         - Warnings / Insufficient Evidence on mandatory rules: +3 pts each
-      3. Clearance Completeness Risk (Max 30 points):
-         - Evaluated statutory clearances (EIA, Forest, Land Acquisition, NOCs)
-         - Expired clearance (WARNING): +3 pts each
-         - Missing / Insufficient Evidence clearance: +6 pts each
+    Two independent axes, deliberately not summed into one number:
 
-    Total Risk Score: 0 (Flawless) to 100 (Critical Failure)
-    Compliance Score: 100 - Total Risk Score
-    Recommendation (Deterministic):
-      - 0–25: APPROVE (Low Risk)
-      - 26–50: APPROVE_WITH_CONDITIONS (Moderate Risk)
-      - 51–75: SEND_BACK (High Risk)
-      - 76–100: ESCALATE_TO_VIGILANCE (Critical Risk)
+      DEFECT SCORE (0–100)      what the document actually got WRONG
+        - Cost variance > 10%: +20   (> 25%: +30)
+        - Mandatory rule FAIL: +20 each
+        - Clearance MISSING:   +15 each   (checked, and absent)
+        - Clearance EXPIRED:   +10 each
+
+      EVIDENCE COVERAGE (0–100%) how much of the document we could READ
+        - Every applicable technical rule, every clearance, and the BOQ count
+          as one evidence slot each; a slot is covered when it produced a real
+          verdict rather than INSUFFICIENT_EVIDENCE / NOT_CHECKED.
+
+    Missing evidence is NOT a defect. The previous scoring charged
+    INSUFFICIENT_EVIDENCE at +3 and unfound clearances at +6, which saturated
+    both buckets on any real DPR: two genuine 281- and 716-page DPRs both scored
+    85/100 CRITICAL "escalate to vigilance" with zero actual contradictions
+    found. A document Atlas cannot read is not a document that is corrupt.
+
+    So when coverage is low and defects are absent, the answer is
+    INSUFFICIENT_EVIDENCE — ask for the missing pages, do not accuse anyone.
+
+    `total_risk_score` is retained as an alias of the defect score for
+    backward compatibility with stored baselines and the dashboard.
     """
-    # ── 1. Cost Integrity (max 40) ───────────────────────────────────────────
-    cost_risk = 0.0
-    cost_notes = []
-    if boq_completeness in ("NO_BOQ", "UNREADABLE_BOQ"):
-        cost_risk += 25.0
-        cost_notes.append(f"BOQ schedule is '{boq_completeness}' (+25 pts)")
-    elif boq_completeness == "PARTIAL":
-        cost_risk += 15.0
-        cost_notes.append("Partial BOQ schedule extracted (+15 pts)")
+    # ── Axis 1: DEFECTS — things that are demonstrably wrong ─────────────────
+    defect_score = 0.0
+    cost_notes: list[str] = []
 
-    if cost_variance_pct is not None and cost_variance_pct > 10.0:
-        cost_risk += 15.0
-        cost_notes.append(f"Cost variance {round(cost_variance_pct, 1)}% exceeds 10% tolerance (+15 pts)")
+    if cost_variance_pct is not None and cost_variance_pct > 25.0:
+        defect_score += 30.0
+        cost_notes.append(f"Cost variance {round(cost_variance_pct, 1)}% exceeds 25% (+30 pts)")
+    elif cost_variance_pct is not None and cost_variance_pct > 10.0:
+        defect_score += 20.0
+        cost_notes.append(f"Cost variance {round(cost_variance_pct, 1)}% exceeds 10% tolerance (+20 pts)")
 
-    cost_risk = min(40.0, cost_risk)
-
-    # ── 2. Technical Completeness (max 30) ───────────────────────────────────
-    tech_risk = 0.0
-    tech_fails = sum(1 for f in technical_findings if f.get("status") == "FAIL" and f.get("severity") == "mandatory")
-    tech_warns = sum(1 for f in technical_findings if f.get("status") in ("WARNING", "INSUFFICIENT_EVIDENCE") and f.get("severity") == "mandatory")
-
-    tech_risk += (tech_fails * 10.0)
-    tech_risk += (tech_warns * 3.0)
-    tech_risk = min(30.0, tech_risk)
-
-    # ── 3. Clearance Completeness (max 30) ───────────────────────────────────
-    clearance_risk = 0.0
-    clear_missing = sum(1 for c in clearance_findings if c.get("status") in ("MISSING", "INSUFFICIENT_EVIDENCE"))
+    tech_fails = sum(
+        1 for f in technical_findings
+        if f.get("status") == "FAIL" and f.get("severity") == "mandatory"
+    )
+    clear_missing = sum(1 for c in clearance_findings if c.get("status") == "MISSING")
     clear_expired = sum(1 for c in clearance_findings if c.get("status") in ("EXPIRED", "WARNING"))
 
-    clearance_risk += (clear_missing * 6.0)
-    clearance_risk += (clear_expired * 3.0)
-    clearance_risk = min(30.0, clearance_risk)
+    defect_score += tech_fails * 20.0
+    defect_score += clear_missing * 15.0
+    defect_score += clear_expired * 10.0
+    defect_score = round(min(100.0, max(0.0, defect_score)), 1)
 
-    # ── Total Score & Recommendation ────────────────────────────────────────
-    total_risk = round(cost_risk + tech_risk + clearance_risk, 1)
-    total_risk = min(100.0, max(0.0, total_risk))
-    compliance_pct = round(100.0 - total_risk, 1)
+    # ── Axis 2: EVIDENCE COVERAGE — how much could be assessed at all ────────
+    UNCOVERED = ("INSUFFICIENT_EVIDENCE", "NOT_CHECKED", "UNKNOWN", None)
 
-    if total_risk <= 25.0:
+    tech_applicable = [f for f in technical_findings if f.get("status") != "NOT_APPLICABLE"]
+    tech_covered = [f for f in tech_applicable if f.get("status") not in UNCOVERED]
+    clear_applicable = [c for c in clearance_findings if c.get("status") != "NOT_APPLICABLE"]
+    clear_covered = [c for c in clear_applicable if c.get("status") not in UNCOVERED]
+
+    boq_covered = 1 if boq_completeness == "COMPLETE" else 0
+    boq_note = (
+        "BOQ schedule read in full"
+        if boq_covered else
+        f"BOQ evidence incomplete (completeness='{boq_completeness}')"
+    )
+
+    evidence_slots = len(tech_applicable) + len(clear_applicable) + 1
+    evidence_covered = len(tech_covered) + len(clear_covered) + boq_covered
+    coverage_pct = round((evidence_covered / evidence_slots) * 100.0, 1) if evidence_slots else 0.0
+
+    if coverage_pct >= 60.0:
+        assessability = "ASSESSABLE"
+    elif coverage_pct >= 30.0:
+        assessability = "PARTIALLY_ASSESSABLE"
+    else:
+        assessability = "INSUFFICIENT_EVIDENCE"
+
+    # ── Recommendation: a 2-D lookup, not a single threshold ─────────────────
+    if coverage_pct < 50.0 and defect_score <= 25.0:
+        recommendation = "INSUFFICIENT_EVIDENCE"
+        rec_label = "Insufficient evidence to assess — request the missing documentation"
+        risk_level = "UNKNOWN"
+    elif defect_score <= 25.0:
         recommendation = "APPROVE"
         rec_label = "Recommended for Project Sanction"
         risk_level = "LOW"
-    elif total_risk <= 50.0:
+    elif defect_score <= 50.0:
         recommendation = "APPROVE_WITH_CONDITIONS"
         rec_label = "Approve with Conditional Clearances"
         risk_level = "MODERATE"
-    elif total_risk <= 75.0:
+    elif defect_score <= 75.0:
         recommendation = "SEND_BACK"
         rec_label = "Return to Contractor for Correction"
         risk_level = "HIGH"
@@ -1654,15 +2426,34 @@ def calculate_deterministic_risk_score(
         risk_level = "CRITICAL"
 
     return {
-        "total_risk_score": total_risk,
-        "compliance_pct": compliance_pct,
+        # Defect axis (total_risk_score kept as the legacy alias)
+        "total_risk_score": defect_score,
+        "defect_score": defect_score,
+        "compliance_pct": round(100.0 - defect_score, 1),
         "risk_level": risk_level,
         "recommendation": recommendation,
         "recommendation_label": rec_label,
+        # Evidence axis
+        "evidence_coverage_pct": coverage_pct,
+        "assessability": assessability,
+        "evidence_slots": evidence_slots,
+        "evidence_covered": evidence_covered,
         "breakdown": {
-            "cost_integrity_risk": {"score": cost_risk, "max": 40.0, "notes": cost_notes},
-            "technical_completeness_risk": {"score": tech_risk, "max": 30.0, "fails": tech_fails, "warnings": tech_warns},
-            "clearance_completeness_risk": {"score": clearance_risk, "max": 30.0, "missing": clear_missing, "expired": clear_expired},
+            "cost_integrity_risk": {"score": defect_score if cost_notes else 0.0, "notes": cost_notes},
+            "technical_defects": {
+                "mandatory_fails": tech_fails,
+                "applicable": len(tech_applicable),
+                "covered": len(tech_covered),
+                "uncovered": len(tech_applicable) - len(tech_covered),
+            },
+            "clearance_defects": {
+                "missing": clear_missing,
+                "expired": clear_expired,
+                "applicable": len(clear_applicable),
+                "covered": len(clear_covered),
+                "uncovered": len(clear_applicable) - len(clear_covered),
+            },
+            "boq_evidence": {"covered": bool(boq_covered), "note": boq_note},
         },
     }
 
@@ -2145,12 +2936,20 @@ def process_dpr_file_v2(
         }
 
     # ── Stage 4: Structured Extraction ───────────────────────────────────────
-    budget_cr, budget_page, budget_snippet = _extract_budget(legacy_pages)
+    budget_detail = _extract_budget_detailed(legacy_pages)
+    budget_cr = budget_detail["value_cr"]
+    budget_page = budget_detail["page"]
+    budget_snippet = budget_detail["snippet"]
     timeline = _extract_timeline_and_dates(legacy_pages)
     ident = _extract_project_identifiers(legacy_pages)
     milestones = _extract_milestones(legacy_pages, budget_cr)
     boq_items, boq_completeness = _extract_boq_items(legacy_pages)
-    facts = _extract_technical_facts(legacy_pages)
+    facts = _extract_technical_facts(legacy_pages, project_type=project_type)
+
+    # Text recovered from figures/drawings runs through the same extractor and
+    # fills only the gaps — see merge_diagram_facts for the precedence rule.
+    diagram_facts = extract_facts_from_diagrams(legacy_pages, project_type=project_type)
+    facts, diagram_filled_fields = merge_diagram_facts(facts, diagram_facts)
 
     # ── Stage 5: Consistency Checks ──────────────────────────────────────────
     consistency = run_consistency_checks(
@@ -2218,10 +3017,21 @@ def process_dpr_file_v2(
         "milestones": milestones,
         "provenance": {
             **ident.get("provenance", {}),
+            # The full normalization trail, not just the crore number:
+            # raw_value → unit → normalized_inr → value_cr, plus how the unit
+            # was decided and any candidate that had to be left unresolved.
             "budget": {
                 "page": budget_page,
                 "snippet": budget_snippet,
-                "extraction_method": _source_method(next((p for p in legacy_pages if p.get("page") == budget_page), {})),
+                "raw_value": budget_detail.get("raw_value"),
+                "unit": budget_detail.get("unit"),
+                "unit_basis": budget_detail.get("basis"),
+                "normalized_inr": budget_detail.get("normalized_inr"),
+                "value_cr": budget_detail.get("value_cr"),
+                "confidence": budget_detail.get("confidence"),
+                "unresolved_candidates": budget_detail.get("unresolved_candidates"),
+                "reason": budget_detail.get("reason"),
+                "extraction_method": budget_detail.get("extraction_method"),
             },
             "duration": {
                 "page": timeline.get("duration_page"),
@@ -2248,6 +3058,12 @@ def process_dpr_file_v2(
             },
             "milestones": milestones,
             "technical_facts": facts,
+            "diagram_ocr": {
+                "fields_recovered": diagram_filled_fields,
+                "pages_with_diagram_text": [
+                    p.get("page") for p in legacy_pages if (p.get("diagram_text") or "").strip()
+                ],
+            },
         },
         "deterministic_checks": consistency,
         "technical_facts_with_provenance": flat_facts_with_provenance,

@@ -151,7 +151,7 @@ def test_deterministic_risk_scoring_low_risk():
 
 
 def test_deterministic_risk_scoring_high_risk():
-    """Verify high risk DPR with missing BOQ and failed technical rules receives correct penalty."""
+    """Real defects drive the defect score; unread evidence does not."""
     score_res = calculate_deterministic_risk_score(
         cost_variance_pct=18.0,
         boq_completeness="NO_BOQ",
@@ -166,13 +166,39 @@ def test_deterministic_risk_scoring_high_risk():
         ]
     )
 
-    # Cost: 25 (NO_BOQ) + 15 (variance > 10%) = 40 (capped)
-    # Tech: 2 * 10 = 20
-    # Clearances: 3 * 6 = 18
-    # Total: 40 + 20 + 18 = 78
-    assert score_res["total_risk_score"] == 78.0
-    assert score_res["risk_level"] == "CRITICAL"
-    assert score_res["recommendation"] == "ESCALATE_TO_VIGILANCE"
+    # Defects only: variance > 10% (+20) + 2 mandatory FAILs (2 * 20) = 60.
+    # The 3 unfound clearances and the unread BOQ add NOTHING to the defect
+    # score — they are gaps in what Atlas could read, not proven wrongdoing.
+    # They surface on the coverage axis instead.
+    assert score_res["defect_score"] == 60.0
+    assert score_res["total_risk_score"] == 60.0      # legacy alias
+    assert score_res["risk_level"] == "HIGH"
+    assert score_res["recommendation"] == "SEND_BACK"
+
+    # Coverage: 2 technical slots read, 3 clearances + BOQ unread → 2/6.
+    assert score_res["evidence_coverage_pct"] == pytest.approx(33.3, abs=0.1)
+    assert score_res["assessability"] == "PARTIALLY_ASSESSABLE"
+    assert score_res["breakdown"]["clearance_defects"]["uncovered"] == 3
+
+
+def test_missing_evidence_is_not_scored_as_failure():
+    """
+    The governance invariant: a DPR Atlas cannot read must not be reported as a
+    corrupt DPR. No defects + low coverage → INSUFFICIENT_EVIDENCE, never
+    ESCALATE_TO_VIGILANCE.
+    """
+    score_res = calculate_deterministic_risk_score(
+        cost_variance_pct=None,
+        boq_completeness="UNREADABLE_BOQ",
+        technical_findings=[{"status": "INSUFFICIENT_EVIDENCE", "severity": "mandatory"}] * 40,
+        clearance_findings=[{"status": "INSUFFICIENT_EVIDENCE", "severity": "mandatory"}] * 5,
+    )
+
+    assert score_res["defect_score"] == 0.0
+    assert score_res["recommendation"] == "INSUFFICIENT_EVIDENCE"
+    assert score_res["risk_level"] == "UNKNOWN"
+    assert score_res["assessability"] == "INSUFFICIENT_EVIDENCE"
+    assert score_res["evidence_coverage_pct"] == 0.0
 
 
 def test_e2e_real_dpr_lifecycle():
@@ -205,7 +231,10 @@ def test_e2e_real_dpr_lifecycle():
     assert "risk_score" in checks, "Deterministic risk score missing from baseline checks"
     risk_info = checks["risk_score"]
     assert 0.0 <= risk_info["total_risk_score"] <= 100.0
-    assert risk_info["recommendation"] in ("APPROVE", "APPROVE_WITH_CONDITIONS", "SEND_BACK", "ESCALATE_TO_VIGILANCE")
+    assert risk_info["recommendation"] in (
+        "APPROVE", "APPROVE_WITH_CONDITIONS", "SEND_BACK",
+        "ESCALATE_TO_VIGILANCE", "INSUFFICIENT_EVIDENCE",
+    )
 
     # 3. Verify compliance findings evaluated
     findings = result["compliance_findings"]
