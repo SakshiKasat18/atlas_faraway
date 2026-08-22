@@ -58,7 +58,7 @@ async function atlasPost<T>(path: string, body: unknown, requireAuth = true): Pr
   return r.json();
 }
 
-async function atlasGet<T>(path: string, requireAuth = false, signal?: AbortSignal): Promise<T> {
+async function atlasGet<T>(path: string, requireAuth = true, signal?: AbortSignal): Promise<T> {
   const headers: Record<string, string> = requireAuth ? authHeaders() : {};
   const r = await fetch(`${ATLAS_BASE}${path}`, { headers, signal });
   if (!r.ok) {
@@ -465,7 +465,7 @@ export async function atlasDemoLogin(role: "AUTHORITY" | "CONTRACTOR" | "INSPECT
 // ── Projects API ───────────────────────────────────────────────────────────────
 
 export async function atlasListProjects(): Promise<AtlasProject[]> {
-  return atlasGet<AtlasProject[]>("/projects", false);
+  return atlasGet<AtlasProject[]>("/projects", true);
 }
 
 export async function atlasCreateProject(fields: {
@@ -490,7 +490,7 @@ export async function atlasGetProject(projectId: string): Promise<{
   baselines_count: number;
   approved_baseline: AtlasBaseline | null;
 }> {
-  return atlasGet(`/projects/${encodeURIComponent(projectId)}`, false);
+  return atlasGet(`/projects/${encodeURIComponent(projectId)}`, true);
 }
 
 export async function atlasGetProjectJourney(projectId: string, signal?: AbortSignal): Promise<AtlasChangeEvent[]> {
@@ -565,6 +565,46 @@ export async function atlasGenerateAssuranceReport(cycleId: string): Promise<{ i
   return atlasPost(`/assurance-cycles/${encodeURIComponent(cycleId)}/report`, {});
 }
 
+/**
+ * Fetch a generated assurance report as a blob, authenticated.
+ *
+ * The report endpoint requires a JWT, and a plain <a href> cannot attach one —
+ * following such a link just yields 401. Rather than opening the report up to
+ * unauthenticated readers so the browser can render it, the download is made
+ * here, where the token already lives, and handed to the browser as an object
+ * URL. The endpoint and its auth requirement are unchanged.
+ */
+export async function atlasFetchReportBlob(cycleId: string, format: "html" | "json"): Promise<Blob> {
+  const r = await fetch(
+    `${ATLAS_BASE}/assurance-cycles/${encodeURIComponent(cycleId)}/report?format=${format}`,
+    { headers: authHeaders() },
+  );
+  if (!r.ok) {
+    const detail = await r.json().catch(() => ({ detail: r.statusText }));
+    throw new Error(typeof detail.detail === "string" ? detail.detail : `Report request failed (${r.status})`);
+  }
+  return r.blob();
+}
+
+/** Open the HTML report in a new tab, or download the JSON, using the caller's session. */
+export async function atlasOpenReport(cycleId: string, format: "html" | "json"): Promise<void> {
+  const blob = await atlasFetchReportBlob(cycleId, format);
+  const url = URL.createObjectURL(blob);
+  if (format === "html") {
+    const opened = window.open(url, "_blank", "noopener");
+    if (!opened) throw new Error("The report window was blocked by the browser's pop-up blocker.");
+  } else {
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `atlas-assurance-report-${cycleId}.json`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  }
+  // Give the browser time to consume the URL before revoking it.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
 export async function atlasCloseAssuranceCycle(cycleId: string, reason: string): Promise<AtlasAssuranceCycle> {
   return atlasPost<AtlasAssuranceCycle>(`/assurance-cycles/${encodeURIComponent(cycleId)}/close`, { reason });
 }
@@ -611,7 +651,7 @@ export async function atlasUploadDpr(projectId: string, file: File): Promise<{
 }
 
 export async function atlasListDprs(projectId: string, signal?: AbortSignal): Promise<AtlasDprDocument[]> {
-  return atlasGet<AtlasDprDocument[]>(`/projects/${encodeURIComponent(projectId)}/dprs`, false, signal);
+  return atlasGet<AtlasDprDocument[]>(`/projects/${encodeURIComponent(projectId)}/dprs`, true, signal);
 }
 
 export async function atlasDeleteDpr(dprId: string): Promise<{
@@ -636,7 +676,7 @@ export async function atlasProcessDpr(dprId: string): Promise<AtlasProcessResult
 }
 
 export async function atlasGetBaseline(dprId: string, signal?: AbortSignal): Promise<AtlasBaseline> {
-  return atlasGet<AtlasBaseline>(`/dprs/${encodeURIComponent(dprId)}/baseline`, false, signal);
+  return atlasGet<AtlasBaseline>(`/dprs/${encodeURIComponent(dprId)}/baseline`, true, signal);
 }
 
 export async function atlasApproveBaseline(dprId: string, notes?: string): Promise<{
@@ -650,7 +690,7 @@ export async function atlasApproveBaseline(dprId: string, notes?: string): Promi
 }
 
 export async function atlasGetComplianceFindings(dprId: string, signal?: AbortSignal): Promise<AtlasComplianceFinding[]> {
-  return atlasGet<AtlasComplianceFinding[]>(`/dprs/${encodeURIComponent(dprId)}/compliance-findings`, false, signal);
+  return atlasGet<AtlasComplianceFinding[]>(`/dprs/${encodeURIComponent(dprId)}/compliance-findings`, true, signal);
 }
 
 // ── Audit Logs API ─────────────────────────────────────────────────────────────

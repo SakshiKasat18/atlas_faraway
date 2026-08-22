@@ -98,7 +98,10 @@ def test_uncertain_classification_persists_provisional_intelligence_without_base
     finally:
         db.close()
 
-    baseline = client.get(f"/api/v1/dprs/{dpr_id}/baseline")
+    # Reading a baseline now requires a session, so the "no baseline was
+    # generated" assertion has to be made as a signed-in user — otherwise the
+    # 401 would mask whether a baseline exists at all.
+    baseline = client.get(f"/api/v1/dprs/{dpr_id}/baseline", headers=headers)
     assert baseline.status_code == 404
     journey = client.get("/api/v1/projects/CLASSIFICATION-TEST/journey", headers=headers).json()
     event_types = [event["event_type"] for event in journey]
