@@ -144,6 +144,10 @@ export type AtlasMilestone = {
   description: string | null;
   physical_weightage_pct: number | null;
   financial_value_cr: number | null;
+  start_date?: string | null;
+  end_date?: string | null;
+  target_date?: string | null;
+  duration_days?: number | null;
   source_page?: number | null;
   evidence_snippet?: string | null;
   status: string;
@@ -170,6 +174,8 @@ export type AtlasBaseline = {
   approved_by?: string | null;
   approval_notes?: string | null;
   project_name: string | null;
+  extracted_project_id?: string | null;
+  location_name?: string | null;
   authority: string | null;
   contractor_name: string | null;
   sanctioned_budget_cr: number | null;
@@ -179,6 +185,7 @@ export type AtlasBaseline = {
   technical_specifications: Record<string, unknown>;
   boq_items: AtlasBoqItem[];
   boq_completeness?: string | null;
+  boq_total_cr?: number | null;
   compliance_accounting?: {
     total_loaded?: number;
     evaluated?: number;
@@ -348,6 +355,44 @@ export type AtlasEvidenceArtifact = {
   provenance: Record<string, unknown>;
   analysis_status: string;
   analysis_error: string | null;
+};
+
+export type AtlasSatelliteImages = Partial<Record<
+  | "rgb_baseline"
+  | "rgb_current"
+  | "ndvi_baseline"
+  | "ndvi_current"
+  | "landcover_baseline"
+  | "landcover_current"
+  | "transitions",
+  string
+>>;
+
+export type AtlasSatelliteMetadata = Record<string, unknown> & {
+  images?: AtlasSatelliteImages;
+  landcover_baseline_pct?: Record<string, number>;
+  landcover_current_pct?: Record<string, number>;
+  transitions_px?: Record<string, number>;
+  quality?: Record<string, unknown>;
+  construction_activity_pct?: number;
+  satellite_actual_pct?: number;
+};
+
+export type AtlasSatelliteProvenance = Record<string, unknown> & {
+  data_source?: string;
+  stac_url?: string;
+  collection?: string;
+  provider_collection_status?: string;
+  baseline_scene_id?: string;
+  current_scene_id?: string;
+  baseline_observation_date?: string;
+  current_observation_date?: string;
+  baseline_acquired_at?: string;
+  current_acquired_at?: string;
+  bbox?: number[];
+  method?: string;
+  scanned_at?: string;
+  observation_mode?: string;
 };
 
 export type AtlasVerificationResult = {

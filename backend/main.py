@@ -135,10 +135,40 @@ def _report_schema_provenance() -> None:
 
 _report_schema_provenance()
 
-# Seed demo accounts (idempotent — no-op if already seeded)
+def sync_db_projects_with_registry(db: Session) -> None:
+    """
+    Backfill and sync database Project records with canonical metadata from storage/projects_registry.json.
+    Ensures pre-existing database project records (e.g. CMRL-P2-C4 created prior to registry updates)
+    persist their canonical 4-value bbox, coordinates, and baseline date into SQLite.
+    """
+    try:
+        from satellite import PROJECTS
+        db_projects = db.query(models.Project).all()
+        updated = False
+        for p in db_projects:
+            if p.id in PROJECTS:
+                reg = PROJECTS[p.id]
+                reg_bbox = reg.get("bbox")
+                if (not isinstance(p.bbox, list) or len(p.bbox) != 4) and isinstance(reg_bbox, list) and len(reg_bbox) == 4:
+                    p.bbox = reg_bbox
+                    updated = True
+                if (p.latitude is None or p.longitude is None) and isinstance(reg.get("location"), list) and len(reg.get("location")) == 2:
+                    p.latitude, p.longitude = float(reg["location"][0]), float(reg["location"][1])
+                    updated = True
+                if not p.planned_start_date and reg.get("baseline_date"):
+                    p.planned_start_date = datetime.date.fromisoformat(reg["baseline_date"])
+                    updated = True
+        if updated:
+            db.commit()
+    except Exception as exc:
+        print(f"[projects] Registry metadata sync skipped: {exc}")
+
+
+# Seed demo accounts and backfill project registry metadata (idempotent — no-op if already seeded)
 _seed_db = SessionLocal()
 try:
     seed_demo_users(_seed_db)
+    sync_db_projects_with_registry(_seed_db)
 finally:
     _seed_db.close()
 

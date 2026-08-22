@@ -71,6 +71,9 @@ import {
   type AtlasEvidenceModule,
   type AtlasAssuranceCycle,
   type AtlasEvidenceArtifact,
+  type AtlasSatelliteImages,
+  type AtlasSatelliteMetadata,
+  type AtlasSatelliteProvenance,
 } from "@/lib/atlasApi";
 
 // ── Helpers & Badges ──────────────────────────────────────────────────────────
@@ -1058,7 +1061,7 @@ export function AtlasDashboard({ user, onLogout }: Props) {
                     role={user.role}
                     loading={evidenceLoading}
                     error={evidenceError}
-                    onRefresh={() => loadEvidence(selectedProj.id, selectedDpr?.id)}
+                    onRefresh={() => void refreshAssuranceState()}
                     onAddEvidence={addEvidence}
                     onImportSatellite={importSatelliteEvidence}
                   />
@@ -2152,7 +2155,7 @@ function ExecutionWorkspace({ cycle, baseline, loading, error, role, onCreateCyc
   if (error) return <UnavailableWorkspace title="Execution unavailable" message={error} />;
   const submit = async (action: () => Promise<void>) => { setSubmitting(true); setFormError(null); try { await action(); } catch (err: unknown) { setFormError(err instanceof Error ? err.message : "Operation failed"); } finally { setSubmitting(false); } };
   if (!cycle) return <div className="space-y-5"><WorkspaceHeading title="Execution" subtitle="Start assurance against the approved baseline" />{role === "AUTHORITY" ? <form onSubmit={(event) => { event.preventDefault(); void submit(() => onCreateCycle({ period_start: periodStart, period_end: periodEnd, baseline_progress_pct: Number(baselineProgress) })); }} className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6 space-y-4"><div className="grid grid-cols-1 md:grid-cols-3 gap-3"><Field label="Period Start" type="date" value={periodStart} onChange={setPeriodStart} required /><Field label="Period End" type="date" value={periodEnd} onChange={setPeriodEnd} required /><Field label="Baseline Progress %" type="number" value={baselineProgress} onChange={setBaselineProgress} required /></div>{formError && <p className="text-xs text-red-400">{formError}</p>}<button disabled={submitting || !baseline?.is_approved} className="px-5 py-2.5 rounded-xl bg-[color:var(--primary)] text-black text-xs font-bold disabled:opacity-50">{submitting ? "Starting…" : "Start Assurance Cycle"}</button></form> : <UnavailableWorkspace title="Awaiting assurance cycle" message="The Project Authority must start the execution assurance cycle." />}</div>;
-  return <div className="space-y-5"><WorkspaceHeading title="Execution" subtitle="Current assurance cycle and contractor claim" /><section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6"><div className="flex items-center justify-between"><div><p className="text-[10px] uppercase font-bold text-[color:var(--muted)]">Assurance Cycle {String(cycle.sequence_number).padStart(2, "0")}</p><h2 className="text-lg font-bold mt-1">{cycle.period_start} – {cycle.period_end}</h2></div><span className="px-2 py-1 rounded-lg border border-[color:var(--border)] text-[10px] font-bold">{cycle.status}</span></div><div className="mt-5 grid grid-cols-2 md:grid-cols-4 gap-2"><EvidenceMetric label="Baseline progress" value={`${cycle.baseline_progress_pct}%`} /><EvidenceMetric label="Claimed" value={cycle.claim ? `${cycle.claim.claimed_progress_pct}%` : null} /><EvidenceMetric label="Evidence" value={cycle.evidence?.length || 0} /><EvidenceMetric label="Verification" value={cycle.verification?.status} /></div></section>{!cycle.claim && ["CONTRACTOR", "AUTHORITY"].includes(role) && <form onSubmit={(event) => { event.preventDefault(); void submit(() => onSubmitClaim({ claimed_progress_pct: Number(claimProgress), milestone_id: milestoneId || undefined, completed_milestone_ids: milestoneId ? [milestoneId] : [], issues: issues || undefined, delays: delays || undefined, supporting_information: supporting || undefined })); }} className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6 space-y-4"><h3 className="text-xs font-bold uppercase tracking-wider">Submit Progress Claim</h3><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Field label="Overall Progress %" type="number" value={claimProgress} onChange={setClaimProgress} required /><div className="space-y-1.5"><label className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Milestone</label><select value={milestoneId} onChange={(event) => setMilestoneId(event.target.value)} className="w-full px-3 py-2 text-xs bg-[color:var(--surface-2)] border border-[color:var(--border)] rounded-lg"><option value="">No milestone selected</option>{baseline?.milestones.map((milestone) => <option key={milestone.sequence} value={String(milestone.sequence)}>{milestone.name}</option>)}</select></div></div><Field label="Issues" value={issues} onChange={setIssues} /><Field label="Delays" value={delays} onChange={setDelays} /><Field label="Supporting Information" value={supporting} onChange={setSupporting} />{formError && <p className="text-xs text-red-400">{formError}</p>}<button disabled={submitting} className="px-5 py-2.5 rounded-xl bg-[color:var(--primary)] text-black text-xs font-bold disabled:opacity-50">{submitting ? "Submitting…" : "Submit Claim"}</button></form>}</div>;
+  return <div className="space-y-5"><WorkspaceHeading title="Execution" subtitle="Current assurance cycle and contractor claim" /><section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6"><div className="flex items-center justify-between"><div><p className="text-[10px] uppercase font-bold text-[color:var(--muted)]">Assurance Cycle {String(cycle.sequence_number).padStart(2, "0")}</p><h2 className="text-lg font-bold mt-1">{cycle.period_start} – {cycle.period_end}</h2></div><span className="px-2 py-1 rounded-lg border border-[color:var(--border)] text-[10px] font-bold">{cycle.status}</span></div><div className="mt-5 grid grid-cols-2 md:grid-cols-4 gap-2"><EvidenceMetric label="Baseline progress" value={`${cycle.baseline_progress_pct}%`} /><EvidenceMetric label="Claimed" value={cycle.claim ? `${cycle.claim.claimed_progress_pct}%` : null} /><EvidenceMetric label="Evidence" value={cycle.evidence?.length || 0} /><EvidenceMetric label="Verification" value={cycle.verification?.status} /></div></section>{!cycle.claim && ["CONTRACTOR", "AUTHORITY"].includes(role) && <form onSubmit={(event) => { event.preventDefault(); void submit(() => onSubmitClaim({ claimed_progress_pct: Number(claimProgress), milestone_id: milestoneId || undefined, completed_milestone_ids: milestoneId ? [milestoneId] : [], issues: issues || undefined, delays: delays || undefined, supporting_information: supporting || undefined })); }} className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6 space-y-4"><h3 className="text-xs font-bold uppercase tracking-wider">Submit Progress Claim</h3><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Field label="Overall Progress %" type="number" value={claimProgress} onChange={setClaimProgress} required /><div className="space-y-1.5"><label className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Milestone</label><select value={milestoneId} onChange={(event) => setMilestoneId(event.target.value)} className="w-full px-3 py-2 text-xs bg-[color:var(--surface-2)] border border-[color:var(--border)] rounded-lg"><option value="">No milestone selected</option>{baseline?.milestones.map((milestone) => <option key={milestone.id || String(milestone.sequence)} value={milestone.id || String(milestone.sequence)}>{milestone.name}</option>)}</select></div></div><Field label="Issues" value={issues} onChange={setIssues} /><Field label="Delays" value={delays} onChange={setDelays} /><Field label="Supporting Information" value={supporting} onChange={setSupporting} />{formError && <p className="text-xs text-red-400">{formError}</p>}<button disabled={submitting} className="px-5 py-2.5 rounded-xl bg-[color:var(--primary)] text-black text-xs font-bold disabled:opacity-50">{submitting ? "Submitting…" : "Submit Claim"}</button></form>}</div>;
 }
 
 /**
@@ -2337,7 +2340,7 @@ function CanonicalEvidenceSubmission({ cycle, role, satelliteAvailable, onAddEvi
   const [error, setError] = useState<string | null>(null);
   const submit = async (event: React.FormEvent) => { event.preventDefault(); if (!file) return; setSubmitting(true); setError(null); try { await onAddEvidence({ evidence_type: type, description: description || undefined, observed_progress_pct: type === "FIELD_PROGRESS" ? Number(observed) : undefined, file }); setDescription(""); setObserved(""); setFile(null); } catch (err: unknown) { setError(err instanceof Error ? err.message : "Evidence upload failed"); } finally { setSubmitting(false); } };
   // refresh=true bypasses the stored observation and contacts the provider again.
-  const importSatellite = async (refresh: boolean) => { setSubmitting(true); setError(null); try { await onImportSatellite(refresh); } catch (err: unknown) { setError(err instanceof Error ? err.message : "Satellite evidence import failed"); } finally { setSubmitting(false); } };
+  const importSatellite = async (refresh: boolean) => { setSubmitting(true); setError(null); try { await onImportSatellite(refresh); } catch (err: unknown) { const message = err instanceof Error ? err.message : "Satellite evidence import failed"; setError(refresh ? `${message} The existing observation remains unchanged.` : message); } finally { setSubmitting(false); } };
   return <section className="rounded-2xl border border-[color:var(--primary)]/20 bg-[color:var(--surface)] p-5"><div className="flex items-center justify-between gap-3"><div><h3 className="text-xs font-bold uppercase tracking-wider">Add Evidence</h3><p className="text-[10px] text-[color:var(--muted)] mt-1">Assurance Cycle {String(cycle.sequence_number).padStart(2, "0")}</p></div>{satelliteAvailable && ["INSPECTOR", "AUTHORITY"].includes(role) && (() => {
       const hasSatellite = Boolean(cycle.evidence?.some((item) => item.evidence_type === "SATELLITE_OBSERVATION"));
       return <div className="text-right shrink-0"><button type="button" onClick={() => void importSatellite(hasSatellite)} disabled={submitting} className="px-3 py-2 rounded-lg border border-[color:var(--primary)]/30 text-[10px] font-bold text-[color:var(--primary)] disabled:opacity-50">{submitting ? "Contacting provider…" : hasSatellite ? "Re-run Live Observation" : "Import Satellite Observation"}</button><p className="text-[9px] text-[color:var(--muted)] mt-1 max-w-[190px]">Contacts the satellite provider live; takes a few minutes.</p></div>;
@@ -2372,7 +2375,9 @@ function evidenceStage(item: AtlasEvidenceArtifact): { label: string; tone: stri
 
 function CanonicalEvidenceGroups({ evidence }: { evidence: AtlasEvidenceArtifact[] }) {
   return <div className="space-y-4">{EVIDENCE_GROUPS.map((group) => {
-    const items = evidence.filter((item) => item.evidence_type === group.type);
+    const items = evidence
+      .filter((item) => item.evidence_type === group.type)
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
     return <section key={group.type} className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5">
       <div className="flex items-start justify-between gap-3">
         <div>
@@ -2382,7 +2387,9 @@ function CanonicalEvidenceGroups({ evidence }: { evidence: AtlasEvidenceArtifact
         <span className="px-2 py-1 rounded-lg border border-[color:var(--border)] text-[10px] font-mono shrink-0">{items.length}</span>
       </div>
       <div className="mt-3 space-y-2">
-        {items.length
+        {items.length && group.type === "SATELLITE_OBSERVATION"
+          ? <><CanonicalEvidenceItem item={items[0]} />{items.length > 1 && <details className="rounded-xl border border-[color:var(--border)] bg-[color:var(--surface-2)]/40"><summary className="cursor-pointer px-3 py-2 text-[10px] font-bold text-[color:var(--muted)]">Previous observations ({items.length - 1})</summary><div className="space-y-2 border-t border-[color:var(--border)] p-2">{items.slice(1).map((item) => <CanonicalEvidenceItem key={item.id} item={item} />)}</div></details>}</>
+          : items.length
           ? items.map((item) => <CanonicalEvidenceItem key={item.id} item={item} />)
           : <p className="text-[10px] text-[color:var(--muted)] italic">Not submitted for this cycle.</p>}
       </div>
@@ -2415,7 +2422,97 @@ function ppeVerdict(ppe: Record<string, DisplayValue>): { headline: string; deta
   };
 }
 
+function CanonicalSatelliteEvidence({ item }: { item: AtlasEvidenceArtifact }) {
+  const metadata = item.metadata as AtlasSatelliteMetadata;
+  const provenance = item.provenance as AtlasSatelliteProvenance;
+  const provider = stringValue(provenance.data_source);
+  const currentScene = stringValue(provenance.current_scene_id);
+  const baselineScene = stringValue(provenance.baseline_scene_id);
+  const currentAcquired = stringValue(provenance.current_acquired_at || provenance.current_observation_date || item.captured_at);
+  const baselineAcquired = stringValue(provenance.baseline_acquired_at || provenance.baseline_observation_date);
+  const stacUrl = stringValue(provenance.stac_url);
+  const collection = stringValue(provenance.collection);
+  const providerCollectionStatus = stringValue(provenance.provider_collection_status);
+  const nonProductionSource = /\b(test|mock)/i.test(provider);
+  const providerBacked = Boolean(providerCollectionStatus === "COLLECTED" && provider && stacUrl && collection && currentScene && baselineScene && currentAcquired && baselineAcquired && !nonProductionSource);
+  const observed = providerBacked ? finiteNumber(item.observed_progress_pct) : null;
+  const confidence = providerBacked ? finiteNumber(item.confidence) : null;
+  const images = providerBacked ? satelliteImageRecord(metadata.images) : {};
+  const baselineCover = providerBacked ? numericRecord(metadata.landcover_baseline_pct, 0, 100) : {};
+  const currentCover = providerBacked ? numericRecord(metadata.landcover_current_pct, 0, 100) : {};
+  const transitions = providerBacked ? numericRecord(metadata.transitions_px, 0) : {};
+  const temporal = providerBacked ? objectRecord(objectRecord(metadata.quality).temporal_consistency) : {};
+  const ready = providerBacked && item.analysis_status === "COMPLETED" && observed != null;
+  const status = item.analysis_status === "FAILED" ? "Observation failed" : ready ? "Ready for verification" : "Provider provenance incomplete";
+  const statusTone = ready ? "text-green-400 border-green-500/30 bg-green-500/5" : "text-amber-400 border-amber-500/30 bg-amber-500/5";
+
+  return <article className="overflow-hidden rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface-2)]">
+    <div className="p-4 sm:p-5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div><p className="text-[9px] font-bold uppercase tracking-[0.22em] text-[color:var(--primary)]">Satellite observation</p><p className="mt-1 text-[10px] text-[color:var(--muted)]">{providerBacked ? provider : nonProductionSource ? "Non-production provider record" : "Provider not established"}</p></div><span className={`w-fit rounded-md border px-2 py-1 text-[9px] font-bold ${statusTone}`}>{status}</span></div>
+      <div className="mt-5 grid grid-cols-2 gap-x-4 gap-y-5 md:grid-cols-4"><SatelliteMetric label="Observed change" value={observed == null ? "Not available" : `${observed.toFixed(2)}%`} prominent /><SatelliteMetric label="Confidence" value={confidence == null ? "Not available" : `${(confidence * 100).toFixed(1)}%`} /><SatelliteMetric label="Current acquisition" value={formatSatelliteDate(currentAcquired)} /><SatelliteMetric label="Baseline acquisition" value={formatSatelliteDate(baselineAcquired)} /></div>
+      {providerBacked && item.description && <p className="mt-4 max-w-3xl text-[11px] leading-relaxed text-[color:var(--muted)]">{item.description}</p>}
+      {!providerBacked && <p className="mt-4 max-w-3xl text-[11px] leading-relaxed text-amber-400">This persisted record does not contain production provider provenance. Atlas will not present its observation values or imagery as live evidence.</p>}
+    </div>
+    <details className="border-t border-[color:var(--border)]">
+      <summary className="cursor-pointer list-none px-4 py-3 text-[10px] font-bold text-[color:var(--primary)] sm:px-5">View Satellite Evidence</summary>
+      <div className="space-y-6 border-t border-[color:var(--border)] p-4 sm:p-5">
+        {(images.rgb_baseline || images.rgb_current) && <SatelliteImagePair title="RGB comparison" leftLabel="Baseline" left={images.rgb_baseline} rightLabel="Current" right={images.rgb_current} />}
+        {(images.ndvi_baseline || images.ndvi_current) && <SatelliteImagePair title="NDVI" leftLabel="NDVI before" left={images.ndvi_baseline} rightLabel="NDVI now" right={images.ndvi_current} />}
+        {(images.landcover_baseline || images.landcover_current) && <SatelliteImagePair title="Land cover" leftLabel="Land cover before" left={images.landcover_baseline} rightLabel="Land cover now" right={images.landcover_current} />}
+        {images.transitions && <div><SatelliteSectionTitle title="Detected change" /><SatelliteImage label="Transition map" path={images.transitions} /></div>}
+        {(Object.keys(baselineCover).length > 0 || Object.keys(currentCover).length > 0) && <LandCoverComparison baseline={baselineCover} current={currentCover} />}
+        {Object.keys(transitions).some((key) => key !== "total_aoi_px") && <TransitionChart transitions={transitions} />}
+        <div className="rounded-xl border border-[color:var(--border)] bg-[color:var(--surface)]/50 p-3"><p className="text-[10px] font-bold">Temporal observations</p><p className="mt-1 text-[10px] text-[color:var(--muted)]">{finiteNumber(temporal.scenes_usable) != null ? `${finiteNumber(temporal.scenes_usable)} usable scenes contributed to confidence. Per-scene history is not persisted, so no temporal trend is shown.` : "Temporal history is not available for this observation."}</p></div>
+        <details className="rounded-xl border border-[color:var(--border)] bg-[color:var(--surface)]/50"><summary className="cursor-pointer px-3 py-2 text-[10px] font-bold">Evidence details</summary><dl className="grid grid-cols-1 gap-3 border-t border-[color:var(--border)] p-3 text-[10px] sm:grid-cols-2"><SatelliteDetailFact label="Provider" value={providerBacked ? provider : nonProductionSource ? "Non-production source withheld" : "Not available"} /><SatelliteDetailFact label="Collection" value={stringValue(provenance.collection) || "Not available"} /><SatelliteDetailFact label="Current scene" value={currentScene || "Not available"} /><SatelliteDetailFact label="Baseline scene" value={baselineScene || "Not available"} /><SatelliteDetailFact label="AOI" value={formatAoi(provenance.bbox)} /><SatelliteDetailFact label="Collection mode" value={providerBacked ? formatObservationMode(stringValue(provenance.observation_mode)) : "Not established"} /><SatelliteDetailFact label="Analysed" value={formatSatelliteDate(stringValue(provenance.scanned_at))} /><SatelliteDetailFact label="Method" value={stringValue(provenance.method) || "Not available"} /></dl>{providerBacked && provenance.stac_url && <div className="border-t border-[color:var(--border)] px-3 py-2"><EvidenceLink href={provenance.stac_url} label="Provider catalogue" /></div>}</details>
+      </div>
+    </details>
+  </article>;
+}
+
+function SatelliteMetric({ label, value, prominent = false }: { label: string; value: string; prominent?: boolean }) {
+  return <div><p className="text-[8px] font-bold uppercase tracking-wider text-[color:var(--muted)]">{label}</p><p className={`mt-1 font-mono font-bold ${prominent ? "text-2xl" : "text-sm"}`}>{value}</p></div>;
+}
+
+function SatelliteSectionTitle({ title }: { title: string }) {
+  return <h4 className="mb-2 text-[9px] font-bold uppercase tracking-[0.18em] text-[color:var(--muted)]">{title}</h4>;
+}
+
+function SatelliteImagePair({ title, leftLabel, left, rightLabel, right }: { title: string; leftLabel: string; left?: string; rightLabel: string; right?: string }) {
+  return <div><SatelliteSectionTitle title={title} /><div className="grid grid-cols-1 gap-3 sm:grid-cols-2">{left && <SatelliteImage label={leftLabel} path={left} />}{right && <SatelliteImage label={rightLabel} path={right} />}</div></div>;
+}
+
+function SatelliteImage({ label, path }: { label: string; path: string }) {
+  const url = atlasAssetUrl(path);
+  if (!url) return null;
+  return <figure className="overflow-hidden rounded-xl border border-[color:var(--border)] bg-black/20"><div className="aspect-video overflow-hidden">
+    {/* Canonical asset URLs can be local or provider-backed at runtime. */}
+    {/* eslint-disable-next-line @next/next/no-img-element */}
+    <img src={url} alt={`${label} satellite analysis`} loading="lazy" className="h-full w-full object-cover" />
+  </div><figcaption className="flex items-center justify-between gap-2 px-3 py-2 text-[9px] font-bold uppercase tracking-wider text-[color:var(--muted)]"><span>{label}</span><a href={url} target="_blank" rel="noreferrer" className="normal-case tracking-normal text-[color:var(--primary)]">Open</a></figcaption></figure>;
+}
+
+function LandCoverComparison({ baseline, current }: { baseline: Record<string, number>; current: Record<string, number> }) {
+  const categories = Array.from(new Set([...Object.keys(baseline), ...Object.keys(current)]));
+  return <div><SatelliteSectionTitle title="Land-cover comparison · two dates" /><div className="space-y-3">{categories.map((category) => <div key={category} className="grid grid-cols-[100px_1fr] gap-3 text-[9px]"><span className="capitalize text-[color:var(--muted)]">{category.replace(/_/g, " ")}</span><div className="space-y-1"><ComparisonBar label="Baseline" value={baseline[category]} tone="bg-slate-400" /><ComparisonBar label="Current" value={current[category]} tone="bg-[color:var(--primary)]" /></div></div>)}</div></div>;
+}
+
+function ComparisonBar({ label, value, tone }: { label: string; value: number | undefined; tone: string }) {
+  const valid = finiteNumber(value);
+  return <div className="flex items-center gap-2"><span className="w-12 text-[8px] text-[color:var(--muted)]">{label}</span><div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[color:var(--border)]"><div className={`h-full rounded-full ${tone}`} style={{ width: `${valid == null ? 0 : Math.max(0, Math.min(100, valid))}%` }} /></div><span className="w-12 text-right font-mono">{valid == null ? "N/A" : `${valid.toFixed(2)}%`}</span></div>;
+}
+
+function TransitionChart({ transitions }: { transitions: Record<string, number> }) {
+  const total = finiteNumber(transitions.total_aoi_px);
+  const entries = Object.entries(transitions).filter(([key]) => key !== "total_aoi_px");
+  return <div><SatelliteSectionTitle title="Land-cover transitions" /><div className="space-y-2">{entries.map(([label, raw]) => { const count = finiteNumber(raw) || 0; const share = total && total > 0 ? count / total * 100 : null; return <div key={label} className="text-[9px]"><div className="mb-1 flex justify-between gap-3"><span className="capitalize text-[color:var(--muted)]">{label.replace(/_/g, " ")}</span><span className="font-mono">{count.toLocaleString()} px{share == null ? "" : ` · ${share.toFixed(2)}%`}</span></div><div className="h-1.5 overflow-hidden rounded-full bg-[color:var(--border)]"><div className="h-full rounded-full bg-amber-400" style={{ width: `${share == null ? 0 : Math.max(0, Math.min(100, share))}%` }} /></div></div>; })}</div>{total != null && <p className="mt-2 text-[9px] text-[color:var(--muted)]">Valid AOI pixels: {total.toLocaleString()}</p>}</div>;
+}
+
+function SatelliteDetailFact({ label, value }: { label: string; value: string }) {
+  return <div><dt className="text-[8px] uppercase tracking-wider text-[color:var(--muted)]">{label}</dt><dd className="mt-0.5 break-all font-mono">{value}</dd></div>;
+}
+
 function CanonicalEvidenceItem({ item }: { item: AtlasEvidenceArtifact }) {
+  if (item.evidence_type === "SATELLITE_OBSERVATION") return <CanonicalSatelliteEvidence item={item} />;
   const ppe = recordValue(item.observation.ppe);
   const forensics = recordValue(item.observation.forensics);
   // Satellite provenance comes straight from the persisted artifact. Nothing is
@@ -2557,6 +2654,44 @@ function EvidenceLinks({ images }: { images: Record<string, unknown> }) {
 function EvidenceLink({ href, label }: { href: unknown; label: string }) {
   const url = typeof href === "string" ? atlasAssetUrl(href) : null;
   return url ? <a href={url} target="_blank" rel="noreferrer" className="px-2.5 py-1.5 rounded-lg border border-[color:var(--primary)]/30 bg-[color:var(--primary)]/5 text-[10px] font-bold text-[color:var(--primary)] hover:bg-[color:var(--primary)]/10 capitalize">{label}</a> : null;
+}
+
+function stringValue(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function objectRecord(value: unknown): Record<string, unknown> {
+  return value != null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function numericRecord(value: unknown, minimum = Number.NEGATIVE_INFINITY, maximum = Number.POSITIVE_INFINITY): Record<string, number> {
+  return Object.fromEntries(Object.entries(objectRecord(value)).filter((entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1]) && entry[1] >= minimum && entry[1] <= maximum));
+}
+
+function satelliteImageRecord(value: unknown): AtlasSatelliteImages {
+  const allowed = new Set(["rgb_baseline", "rgb_current", "ndvi_baseline", "ndvi_current", "landcover_baseline", "landcover_current", "transitions"]);
+  return Object.fromEntries(Object.entries(objectRecord(value)).filter((entry): entry is [string, string] => allowed.has(entry[0]) && typeof entry[1] === "string" && entry[1].length > 0)) as AtlasSatelliteImages;
+}
+
+function formatSatelliteDate(value: string): string {
+  if (!value) return "Not available";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "Not available" : date.toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric" });
+}
+
+function formatAoi(value: unknown): string {
+  if (!Array.isArray(value) || value.length !== 4 || !value.every((coordinate) => typeof coordinate === "number" && Number.isFinite(coordinate))) return "Not available";
+  return value.map((coordinate) => coordinate.toFixed(5)).join(", ");
+}
+
+function formatObservationMode(value: string): string {
+  if (value === "LIVE_REFRESH") return "Provider refresh";
+  if (value === "LIVE") return "Provider collection";
+  return "Not established";
 }
 
 type DisplayValue = string | number | boolean | null | undefined;

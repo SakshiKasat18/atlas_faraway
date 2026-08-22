@@ -88,7 +88,10 @@ def test_delete_dpr_permissions_and_lifecycle():
     assert res_del_again.status_code == 404
 
     # 6. Verify DPR is gone from project DPR list
-    list_res = client.get(f"/api/v1/projects/{proj_id}/dprs")
+    list_res = client.get(
+        f"/api/v1/projects/{proj_id}/dprs",
+        headers={"Authorization": f"Bearer {contractor_token}"},
+    )
     assert list_res.status_code == 200
     dprs = list_res.json()
     assert not any(d["id"] == dpr_id for d in dprs)

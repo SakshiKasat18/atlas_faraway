@@ -7,6 +7,7 @@ from typing import Any, Optional
 from sqlalchemy.orm import Session
 
 import models
+from satellite_evidence import active_satellite_observation
 from clearance_validator import CLEARANCE_DEFS
 
 
@@ -214,7 +215,7 @@ def build_evidence_summary(db: Session, project: models.Project, dpr_id: Optiona
     claim_module = _module("AVAILABLE", "Canonical progress claim is available.", _serialize_claim(claim), source="SQL:progress_claims") if claim else _module("NOT_RUN", "No progress claim exists for the current assurance cycle.")
 
     evidence = list(cycle.evidence) if cycle else []
-    satellite = next((item for item in reversed(evidence) if item.evidence_type == "SATELLITE_OBSERVATION"), None)
+    satellite = active_satellite_observation(evidence)
     satellite_module = _module("AVAILABLE", "Canonical satellite observation is available.", _serialize_evidence(satellite), source="SQL:evidence_artifacts") if satellite else _module("NOT_RUN", "No canonical satellite observation exists for the current assurance cycle.")
 
     ppe_items = [item for item in evidence if (item.observation or {}).get("ppe")]

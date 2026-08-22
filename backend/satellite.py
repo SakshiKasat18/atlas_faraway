@@ -575,6 +575,7 @@ def analyze_project(project_id, current_date=None, run_ml=False, project_config=
         current_date = datetime.now(timezone.utc).date().isoformat()
 
     bbox = p["bbox"]
+    asset_namespace = p.get("asset_namespace", project_id)
     baseline = _search_scene(bbox, p["baseline_date"])
     if not baseline:
         return {"id": project_id, "error": "No cloud-free baseline scene found"}
@@ -701,13 +702,13 @@ def analyze_project(project_id, current_date=None, run_ml=False, project_config=
         reliability = 0.5
 
     # Visual outputs
-    _rgb_to_png(bands_t1, CACHE_DIR / f"{project_id}_rgb_baseline.png")
-    _rgb_to_png(bands_t2, CACHE_DIR / f"{project_id}_rgb_current.png")
-    _ndvi_to_png(idx_t1["ndvi"], CACHE_DIR / f"{project_id}_ndvi_baseline.png")
-    _ndvi_to_png(idx_t2["ndvi"], CACHE_DIR / f"{project_id}_ndvi_current.png")
-    _class_to_png(cls_t1, CACHE_DIR / f"{project_id}_landcover_baseline.png")
-    _class_to_png(cls_t2, CACHE_DIR / f"{project_id}_landcover_current.png")
-    _transition_png(cls_t1, cls_t2, CACHE_DIR / f"{project_id}_transitions.png")
+    _rgb_to_png(bands_t1, CACHE_DIR / f"{asset_namespace}_rgb_baseline.png")
+    _rgb_to_png(bands_t2, CACHE_DIR / f"{asset_namespace}_rgb_current.png")
+    _ndvi_to_png(idx_t1["ndvi"], CACHE_DIR / f"{asset_namespace}_ndvi_baseline.png")
+    _ndvi_to_png(idx_t2["ndvi"], CACHE_DIR / f"{asset_namespace}_ndvi_current.png")
+    _class_to_png(cls_t1, CACHE_DIR / f"{asset_namespace}_landcover_baseline.png")
+    _class_to_png(cls_t2, CACHE_DIR / f"{asset_namespace}_landcover_current.png")
+    _transition_png(cls_t1, cls_t2, CACHE_DIR / f"{asset_namespace}_transitions.png")
 
     # Canonical SQL callers supply their own claim after collection. Legacy
     # registry callers retain the existing JSON claim behavior.
@@ -764,6 +765,8 @@ def analyze_project(project_id, current_date=None, run_ml=False, project_config=
         "bbox":                   bbox,
         "baseline_date":          baseline.datetime.date().isoformat(),
         "current_date":           current.datetime.date().isoformat(),
+        "baseline_acquired_at":   baseline.datetime.isoformat(),
+        "current_acquired_at":    current.datetime.isoformat(),
         "baseline_scene_id":      baseline.id,
         "current_scene_id":       current.id,
         "baseline_cloud_cover":   cloud_baseline,
@@ -798,15 +801,18 @@ def analyze_project(project_id, current_date=None, run_ml=False, project_config=
             + (f" ⚠ {season_info['warning']}" if season_info.get('warning') else "")
         ),
         "images": {
-            "rgb_baseline":       f"/sat/{project_id}_rgb_baseline.png",
-            "rgb_current":        f"/sat/{project_id}_rgb_current.png",
-            "ndvi_baseline":      f"/sat/{project_id}_ndvi_baseline.png",
-            "ndvi_current":       f"/sat/{project_id}_ndvi_current.png",
-            "landcover_baseline": f"/sat/{project_id}_landcover_baseline.png",
-            "landcover_current":  f"/sat/{project_id}_landcover_current.png",
-            "transitions":        f"/sat/{project_id}_transitions.png",
+            "rgb_baseline":       f"/sat/{asset_namespace}_rgb_baseline.png",
+            "rgb_current":        f"/sat/{asset_namespace}_rgb_current.png",
+            "ndvi_baseline":      f"/sat/{asset_namespace}_ndvi_baseline.png",
+            "ndvi_current":       f"/sat/{asset_namespace}_ndvi_current.png",
+            "landcover_baseline": f"/sat/{asset_namespace}_landcover_baseline.png",
+            "landcover_current":  f"/sat/{asset_namespace}_landcover_current.png",
+            "transitions":        f"/sat/{asset_namespace}_transitions.png",
         },
+        "asset_namespace": asset_namespace,
         "data_source": "Sentinel-2 L2A via element84 earth-search STAC",
+        "stac_url": STAC_URL,
+        "collection": COLLECTION,
         "method": "Multi-index land-cover classification (NDVI/NDBI/NDWI/BSI) + bi-temporal transition analysis [Phase 1: cloud-masked, multi-temporal, season-normalised]",
         "scanned_at": datetime.now(timezone.utc).isoformat(),
     }

@@ -320,6 +320,24 @@ def create_project(
             db.refresh(c)
         contractor_id = c.id
 
+    bbox = req.bbox
+    latitude = req.latitude
+    longitude = req.longitude
+    planned_start_date = req.planned_start_date
+    if not bbox:
+        try:
+            from satellite import PROJECTS
+            if req.id in PROJECTS and isinstance(PROJECTS[req.id].get("bbox"), list):
+                bbox = PROJECTS[req.id]["bbox"]
+                if latitude is None or longitude is None:
+                    loc = PROJECTS[req.id].get("location") or []
+                    if len(loc) == 2:
+                        latitude, longitude = float(loc[0]), float(loc[1])
+                if not planned_start_date and PROJECTS[req.id].get("baseline_date"):
+                    planned_start_date = datetime.date.fromisoformat(PROJECTS[req.id]["baseline_date"])
+        except Exception:
+            pass
+
     project = models.Project(
         id=req.id,
         name=req.name,
@@ -327,11 +345,11 @@ def create_project(
         contractor_id=contractor_id,
         project_type=req.project_type.lower(),
         location_name=req.location_name,
-        latitude=req.latitude,
-        longitude=req.longitude,
-        bbox=req.bbox,
+        latitude=latitude,
+        longitude=longitude,
+        bbox=bbox,
         sanctioned_budget_cr=req.sanctioned_budget_cr,
-        planned_start_date=req.planned_start_date,
+        planned_start_date=planned_start_date,
         planned_end_date=req.planned_end_date,
         created_by_user_id=current_user.id,
     )
@@ -699,14 +717,24 @@ def process_and_ingest_dpr(
 
     classification = result.get("classification", {})
     extracted = result["baseline"]
-    if result.get("classification_requires_review"):
+    deterministic_checks = extracted.get("deterministic_checks", {}).get("checks", [])
+    blocking_checks = [check for check in deterministic_checks if check.get("status") == "FAIL"]
+    missing_mandatory = [
+        check for check in deterministic_checks
+        if check.get("check_name") == "Mandatory Baseline Field Completeness" and check.get("status") == "WARNING"
+    ]
+    baseline_review_required = bool(result.get("classification_requires_review") or blocking_checks or missing_mandatory)
+    if baseline_review_required:
         dpr.validation_status = models.DPRValidationStatus.REVIEW_REQUIRED
+        dpr.validation_errors = [check.get("reason") for check in blocking_checks if check.get("reason")]
         doc_stats = result.get("document_stats", {})
         dpr.validation_details = {
             "document_type": classification.get("document_type", "UNCERTAIN"),
             "classification_confidence": classification.get("confidence"),
             "classification_reason": classification.get("reason"),
             "review_required": True,
+            "blocking_checks": blocking_checks,
+            "missing_mandatory_fields": missing_mandatory,
             "section_coverage": result.get("section_coverage", {}),
             **doc_stats,
             "compliance_rules_loaded": result.get("compliance_accounting", {}).get("total_loaded"),
@@ -749,24 +777,25 @@ def process_and_ingest_dpr(
                 "page_count": result["page_count"],
                 "result": "REVIEW_REQUIRED",
             },
-            reason="DPR extraction completed, but document classification requires authority review.",
-            details={"classification": classification},
+            reason="DPR extraction completed, but baseline integrity requires authority review.",
+            details={"classification": classification, "blocking_checks": blocking_checks, "missing_mandatory_fields": missing_mandatory},
         )
-        record_change_event(
-            db,
-            project_id=dpr.project_id,
-            event_type="CLASSIFICATION_UNCERTAIN",
-            actor=current_user,
-            entity_type="DPR_DOCUMENT",
-            entity_id=dpr.id,
-            new_state={
-                "document_type": classification.get("document_type"),
-                "confidence": classification.get("confidence"),
-                "review_required": True,
-            },
-            reason=classification.get("reason") or "Document classification is uncertain.",
-            details={"provisional_intelligence_available": True},
-        )
+        if result.get("classification_requires_review"):
+            record_change_event(
+                db,
+                project_id=dpr.project_id,
+                event_type="CLASSIFICATION_UNCERTAIN",
+                actor=current_user,
+                entity_type="DPR_DOCUMENT",
+                entity_id=dpr.id,
+                new_state={
+                    "document_type": classification.get("document_type"),
+                    "confidence": classification.get("confidence"),
+                    "review_required": True,
+                },
+                reason=classification.get("reason") or "Document classification is uncertain.",
+                details={"provisional_intelligence_available": True},
+            )
         db.commit()
         log_audit_event(
             db, current_user, "DPR_REVIEW_REQUIRED", "DPR_DOCUMENT", dpr.id,
@@ -787,6 +816,8 @@ def process_and_ingest_dpr(
             "provisional_intelligence": extracted,
             "compliance_findings_count": len(result.get("compliance_findings", [])),
             "warnings": result.get("validation_warnings", []),
+            "blocking_checks": blocking_checks,
+            "missing_mandatory_fields": missing_mandatory,
         }
 
     dpr.validation_status = models.DPRValidationStatus.BASELINE_READY
@@ -840,6 +871,7 @@ def process_and_ingest_dpr(
             description=m.get("description"),
             physical_weightage_pct=m.get("physical_weightage_pct"),     # Phase 1D1: null-safe
             financial_value_cr=m.get("financial_value_cr"),             # Phase 1D1: null-safe
+            target_date=datetime.date.fromisoformat(m["target_date"]) if m.get("target_date") else None,
             source_page=m.get("source_page"),                           # Phase 1D1: provenance
             evidence_snippet=m.get("evidence_snippet"),                  # Phase 1D1: snippet
         )
@@ -937,7 +969,11 @@ def get_dpr_baseline(dpr_id: str, db: Session = Depends(get_db), current_user: m
     if not baseline:
         raise HTTPException(status_code=404, detail="No baseline found for this DPR")
 
-    milestones = db.query(models.Milestone).filter(models.Milestone.baseline_id == baseline.id).all()
+    milestones = db.query(models.Milestone).filter(models.Milestone.baseline_id == baseline.id).order_by(models.Milestone.sequence_order).all()
+    extracted_milestones = {
+        item.get("sequence_order"): item
+        for item in ((baseline.provenance or {}).get("milestones") or [])
+    }
 
     approver_name = None
     if baseline.approver:
@@ -953,6 +989,8 @@ def get_dpr_baseline(dpr_id: str, db: Session = Depends(get_db), current_user: m
         "approved_by": approver_name,
         "approval_notes": baseline.approval_notes,
         "project_name": baseline.project_name,
+        "extracted_project_id": (baseline.provenance or {}).get("project_id", {}).get("value") if isinstance((baseline.provenance or {}).get("project_id"), dict) else None,
+        "location_name": (baseline.provenance or {}).get("location", {}).get("value") if isinstance((baseline.provenance or {}).get("location"), dict) else None,
         "authority": baseline.authority,
         "contractor_name": baseline.contractor_name,
         "sanctioned_budget_cr": baseline.sanctioned_budget_cr,
@@ -962,6 +1000,7 @@ def get_dpr_baseline(dpr_id: str, db: Session = Depends(get_db), current_user: m
         "technical_specifications": baseline.technical_specifications or {},
         "boq_items": baseline.boq_items or [],
         "boq_completeness": baseline.boq_completeness or "PARTIAL",
+        "boq_total_cr": ((baseline.provenance or {}).get("boq") or {}).get("total_cr"),
         "compliance_accounting": baseline.compliance_accounting or {},
         "document_classification": baseline.document_classification or {},
         "validation_details": (baseline.dpr_document.validation_details if baseline.dpr_document else {}) or {},
@@ -973,6 +1012,10 @@ def get_dpr_baseline(dpr_id: str, db: Session = Depends(get_db), current_user: m
                 "description": m.description,
                 "physical_weightage_pct": m.physical_weightage_pct,
                 "financial_value_cr": m.financial_value_cr,
+                "start_date": extracted_milestones.get(m.sequence_order, {}).get("start_date"),
+                "end_date": extracted_milestones.get(m.sequence_order, {}).get("end_date") or (m.target_date.isoformat() if m.target_date else None),
+                "target_date": m.target_date.isoformat() if m.target_date else None,
+                "duration_days": extracted_milestones.get(m.sequence_order, {}).get("duration_days"),
                 "source_page": m.source_page,
                 "evidence_snippet": m.evidence_snippet,
                 "status": m.status,

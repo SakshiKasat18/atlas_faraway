@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import uuid
 from io import BytesIO
 from pathlib import Path
@@ -24,6 +25,7 @@ from auth import get_current_user, require_role
 from change_events import record_change_event
 from database import get_db
 from storage_service import get_storage_service
+from satellite_evidence import active_satellite_observation
 from forensics import analyze_image_forensics
 from ppe_analysis import analyze_ppe_image
 
@@ -67,8 +69,28 @@ def _cycle_or_404(db: Session, cycle_id: str) -> models.AssuranceCycle:
     return cycle
 
 
-def _canonical_satellite_config(project: models.Project) -> dict:
+def _canonical_satellite_config(project: models.Project, db: Optional[Session] = None) -> dict:
     bbox = project.bbox
+    if not isinstance(bbox, list) or len(bbox) != 4:
+        try:
+            from satellite import PROJECTS
+            if project.id in PROJECTS and isinstance(PROJECTS[project.id].get("bbox"), list) and len(PROJECTS[project.id]["bbox"]) == 4:
+                reg = PROJECTS[project.id]
+                bbox = reg["bbox"]
+                project.bbox = bbox
+                if project.latitude is None or project.longitude is None:
+                    loc = reg.get("location") or []
+                    if len(loc) == 2:
+                        project.latitude, project.longitude = float(loc[0]), float(loc[1])
+                if not project.planned_start_date and reg.get("baseline_date"):
+                    project.planned_start_date = datetime.date.fromisoformat(reg["baseline_date"])
+                if db:
+                    db.add(project)
+                    db.commit()
+                    db.refresh(project)
+        except Exception:
+            pass
+
     if not isinstance(bbox, list) or len(bbox) != 4:
         raise HTTPException(status_code=409, detail="Satellite verification requires a four-value project bbox")
     try:
@@ -79,6 +101,27 @@ def _canonical_satellite_config(project: models.Project) -> dict:
         raise HTTPException(status_code=409, detail="Project bbox coordinates must be finite")
     if not (-180 <= min_lon < max_lon <= 180 and -90 <= min_lat < max_lat <= 90):
         raise HTTPException(status_code=409, detail="Project bbox is outside valid longitude/latitude bounds or has invalid ordering")
+
+    if not project.planned_start_date:
+        # Check approved baseline start_date
+        approved_bl = getattr(project, "baselines", None)
+        if approved_bl:
+            for bl in approved_bl:
+                if bl.is_approved and bl.start_date:
+                    project.planned_start_date = bl.start_date
+                    break
+        if not project.planned_start_date:
+            try:
+                from satellite import PROJECTS
+                if project.id in PROJECTS and PROJECTS[project.id].get("baseline_date"):
+                    project.planned_start_date = datetime.date.fromisoformat(PROJECTS[project.id]["baseline_date"])
+            except Exception:
+                pass
+        if project.planned_start_date and db:
+            db.add(project)
+            db.commit()
+            db.refresh(project)
+
     if not project.planned_start_date:
         raise HTTPException(status_code=409, detail="Satellite verification requires planned_start_date")
     if project.planned_start_date > datetime.date.today():
@@ -107,6 +150,90 @@ def _scene_acquisition_datetime(value: Optional[str]) -> Optional[datetime.datet
             return datetime.datetime.combine(datetime.date.fromisoformat(str(value)), datetime.time.min)
         except ValueError:
             return None
+
+
+def _validate_satellite_payload(payload: dict, project_id: str, bbox: list[float], stac_url: str, collection: str) -> None:
+    required = (
+        "data_source",
+        "baseline_scene_id",
+        "current_scene_id",
+        "baseline_date",
+        "current_date",
+    )
+    missing = [field for field in required if not payload.get(field)]
+    if missing:
+        raise HTTPException(status_code=502, detail=f"Satellite provider result is missing provenance: {', '.join(missing)}")
+    source = str(payload["data_source"])
+    if source != "Sentinel-2 L2A via element84 earth-search STAC" or payload.get("stac_url") != stac_url or payload.get("collection") != collection:
+        raise HTTPException(status_code=502, detail="Satellite provider result is not from a production data source")
+    if payload.get("id") != project_id:
+        raise HTTPException(status_code=409, detail="Satellite output is not valid for this project")
+    try:
+        observed = float(payload["satellite_actual_pct"])
+        payload_bbox = [float(value) for value in payload["bbox"]]
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=502, detail="Satellite provider result contains invalid observation data")
+    if not math.isfinite(observed) or not 0 <= observed <= 100:
+        raise HTTPException(status_code=502, detail="Satellite provider result contains an invalid observed percentage")
+    if payload.get("confidence") is not None:
+        try:
+            confidence = float(payload["confidence"])
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=502, detail="Satellite provider result contains invalid confidence")
+        if not math.isfinite(confidence) or not 0 <= confidence <= 1:
+            raise HTTPException(status_code=502, detail="Satellite provider result contains invalid confidence")
+    if payload_bbox != bbox:
+        raise HTTPException(status_code=409, detail="Satellite output AOI does not match the canonical project")
+    if not _scene_acquisition_datetime(payload.get("baseline_acquired_at") or payload.get("baseline_date")):
+        raise HTTPException(status_code=502, detail="Satellite provider result contains an invalid baseline acquisition date")
+    if not _scene_acquisition_datetime(payload.get("current_acquired_at") or payload.get("current_date")):
+        raise HTTPException(status_code=502, detail="Satellite provider result contains an invalid current acquisition date")
+    baseline_acquired = _scene_acquisition_datetime(payload.get("baseline_acquired_at") or payload.get("baseline_date"))
+    current_acquired = _scene_acquisition_datetime(payload.get("current_acquired_at") or payload.get("current_date"))
+    if baseline_acquired and current_acquired and baseline_acquired > current_acquired:
+        raise HTTPException(status_code=502, detail="Satellite baseline acquisition cannot follow the current acquisition")
+
+
+def _snapshot_satellite_images(payload: dict, project_id: str, cycle_id: str, artifact_id: str, asset_namespace: str) -> None:
+    images = payload.get("images")
+    if not isinstance(images, dict):
+        return
+    allowed = {
+        "rgb_baseline": "rgb_baseline",
+        "rgb_current": "rgb_current",
+        "ndvi_baseline": "ndvi_baseline",
+        "ndvi_current": "ndvi_current",
+        "landcover_baseline": "landcover_baseline",
+        "landcover_current": "landcover_current",
+        "transitions": "transitions",
+    }
+    cache_root = (Path(__file__).parent / "satellite_cache").resolve()
+    saved_keys: list[str] = []
+    staged_paths: list[Path] = []
+    persisted: dict[str, str] = {}
+    try:
+        for label, url in images.items():
+            if label not in allowed or not isinstance(url, str):
+                raise ValueError(f"unexpected satellite image entry: {label}")
+            expected_name = f"{asset_namespace}_{allowed[label]}.png"
+            if url != f"/sat/{expected_name}":
+                raise ValueError(f"satellite image URL does not match this observation: {label}")
+            source = (cache_root / expected_name).resolve()
+            if source.parent != cache_root or not source.is_file():
+                raise FileNotFoundError(f"generated satellite image is missing: {label}")
+            staged_paths.append(source)
+            destination = f"evidence/{project_id}/{cycle_id}/{artifact_id}_satellite_{label}.png"
+            storage.save_file(source.read_bytes(), destination)
+            saved_keys.append(destination)
+            persisted[label] = storage.generate_access_url(destination)
+    except Exception as exc:
+        for key in saved_keys:
+            storage.delete_file(key)
+        raise HTTPException(status_code=502, detail=f"Satellite imagery could not be persisted: {exc}") from exc
+    finally:
+        for path in staged_paths:
+            path.unlink(missing_ok=True)
+    payload["images"] = persisted
 
 
 def _evidence_url(item: models.EvidenceArtifact) -> Optional[str]:
@@ -361,7 +488,7 @@ def _canonical_report(cycle: models.AssuranceCycle) -> dict:
     from report_generator import generate_assurance_report
 
     baseline = cycle.baseline
-    satellite = next((item for item in cycle.evidence if item.evidence_type == "SATELLITE_OBSERVATION"), None)
+    satellite = active_satellite_observation(cycle.evidence)
     safety = [item.observation.get("ppe") for item in cycle.evidence if item.observation and item.observation.get("ppe")]
     verification = cycle.verifications[-1] if cycle.verifications else None
     corroboration = cycle.corroborations[-1] if cycle.corroborations else None
@@ -514,6 +641,60 @@ def get_assurance_cycle(
     return _serialize_cycle(_cycle_or_404(db, cycle_id), include_children=True)
 
 
+def _resolve_milestone_for_baseline(
+    db: Session, baseline_id: str, identifier: Optional[str]
+) -> Optional[models.Milestone]:
+    """
+    Resolve a milestone belonging to the given baseline by:
+      1. Canonical primary key ID (models.Milestone.id)
+      2. Sequence order (numeric or string digits, e.g. 5, "5", "05")
+      3. Exact or case-insensitive name (e.g. "Milestone 05", "Milestone 5")
+    Returns the canonical models.Milestone if it belongs to baseline_id, else None.
+    """
+    if not identifier or not str(identifier).strip():
+        return None
+    raw = str(identifier).strip()
+
+    # 1. Primary key match on this baseline
+    m = db.query(models.Milestone).filter(
+        models.Milestone.baseline_id == baseline_id,
+        models.Milestone.id == raw,
+    ).first()
+    if m:
+        return m
+
+    # 2. Sequence order match (e.g. "5", "05")
+    if raw.isdigit():
+        seq_num = int(raw)
+        m = db.query(models.Milestone).filter(
+            models.Milestone.baseline_id == baseline_id,
+            models.Milestone.sequence_order == seq_num,
+        ).first()
+        if m:
+            return m
+
+    # 3. Exact or case-insensitive name match
+    m = db.query(models.Milestone).filter(
+        models.Milestone.baseline_id == baseline_id,
+        func.lower(models.Milestone.name) == raw.lower(),
+    ).first()
+    if m:
+        return m
+
+    # 4. Pattern match e.g. "Milestone 05" vs sequence 5
+    seq_match = re.search(r'(?:milestone|stage)\s*(\d+)', raw, re.IGNORECASE)
+    if seq_match:
+        seq_num = int(seq_match.group(1))
+        m = db.query(models.Milestone).filter(
+            models.Milestone.baseline_id == baseline_id,
+            models.Milestone.sequence_order == seq_num,
+        ).first()
+        if m:
+            return m
+
+    return None
+
+
 @router.post("/assurance-cycles/{cycle_id}/claims")
 def submit_progress_claim(
     cycle_id: str,
@@ -526,16 +707,31 @@ def submit_progress_claim(
         raise HTTPException(status_code=409, detail="Cannot submit a claim to a closed cycle")
     if cycle.claims:
         raise HTTPException(status_code=409, detail="This cycle already has an active progress claim")
+
+    resolved_milestone_id: Optional[str] = None
     if request.milestone_id:
-        milestone = db.query(models.Milestone).filter(models.Milestone.id == request.milestone_id, models.Milestone.baseline_id == cycle.baseline_id).first()
+        milestone = _resolve_milestone_for_baseline(db, cycle.baseline_id, request.milestone_id)
         if not milestone:
             raise HTTPException(status_code=404, detail="Milestone does not belong to the cycle baseline")
+        resolved_milestone_id = milestone.id
+
+    resolved_completed_ids: list[str] = []
+    if request.completed_milestone_ids:
+        for mid in request.completed_milestone_ids:
+            m = _resolve_milestone_for_baseline(db, cycle.baseline_id, mid)
+            if not m:
+                raise HTTPException(status_code=404, detail="Milestone does not belong to the cycle baseline")
+            if m.id not in resolved_completed_ids:
+                resolved_completed_ids.append(m.id)
+    elif resolved_milestone_id:
+        resolved_completed_ids = [resolved_milestone_id]
+
     claim = models.ProgressClaim(
         project_id=cycle.project_id,
         cycle_id=cycle.id,
-        milestone_id=request.milestone_id,
+        milestone_id=resolved_milestone_id,
         claimed_progress_pct=request.claimed_progress_pct,
-        completed_milestone_ids=request.completed_milestone_ids,
+        completed_milestone_ids=resolved_completed_ids,
         issues=request.issues,
         delays=request.delays,
         supporting_information=request.supporting_information,
@@ -656,23 +852,21 @@ def import_satellite_evidence(
     cycle = _cycle_or_404(db, cycle_id)
     if cycle.status == "CLOSED":
         raise HTTPException(status_code=409, detail="Cannot add satellite evidence to a closed cycle")
-    existing = db.query(models.EvidenceArtifact).filter(
-        models.EvidenceArtifact.cycle_id == cycle.id,
-        models.EvidenceArtifact.evidence_type == "SATELLITE_OBSERVATION",
-    ).order_by(models.EvidenceArtifact.created_at.desc(), models.EvidenceArtifact.id.desc()).first()
+    existing = active_satellite_observation(cycle.evidence)
     if existing and not refresh:
         return _serialize_evidence(existing)
     project = cycle.project
-    config = _canonical_satellite_config(project)
-    from satellite import analyze_project, compare_reported_progress
+    config = _canonical_satellite_config(project, db=db)
+    artifact_id = str(uuid.uuid4())
+    config["asset_namespace"] = artifact_id
+    from satellite import COLLECTION, STAC_URL, analyze_project, compare_reported_progress
     try:
         payload = analyze_project(project.id, run_ml=False, project_config=config, persist_cache=False)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Satellite verification failed: {exc}") from exc
     if payload.get("error"):
         raise HTTPException(status_code=502, detail=payload["error"])
-    if payload.get("id") != cycle.project_id or payload.get("satellite_actual_pct") is None:
-        raise HTTPException(status_code=409, detail="Satellite output is not valid for this project")
+    _validate_satellite_payload(payload, cycle.project_id, config["bbox"], STAC_URL, COLLECTION)
     claim = max(cycle.claims, key=lambda item: item.submitted_at) if cycle.claims else None
     if claim:
         payload.update(compare_reported_progress(
@@ -682,7 +876,9 @@ def import_satellite_evidence(
         ))
         payload["claim_id"] = claim.id
     observation_mode = "LIVE_REFRESH" if existing else "LIVE"
+    _snapshot_satellite_images(payload, project.id, cycle.id, artifact_id, config["asset_namespace"])
     item = models.EvidenceArtifact(
+        id=artifact_id,
         project_id=cycle.project_id,
         cycle_id=cycle.id,
         claim_id=claim.id if claim else None,
@@ -692,7 +888,7 @@ def import_satellite_evidence(
         # When the imagery was actually acquired — distinct from created_at,
         # which is when Atlas ran the analysis. Left null if the provider did
         # not report a scene date; never substituted with "now".
-        captured_at=_scene_acquisition_datetime(payload.get("current_date")),
+        captured_at=_scene_acquisition_datetime(payload.get("current_acquired_at") or payload.get("current_date")),
         actor_type="SYSTEM",
         metadata_json={**payload, "observation_mode": observation_mode},
         source="SATELLITE",
@@ -711,9 +907,14 @@ def import_satellite_evidence(
             "configured_baseline_date": config["baseline_date"],
             "baseline_observation_date": payload.get("baseline_date"),
             "current_observation_date": payload.get("current_date"),
+            "baseline_acquired_at": payload.get("baseline_acquired_at"),
+            "current_acquired_at": payload.get("current_acquired_at"),
             "baseline_scene_id": payload.get("baseline_scene_id"),
             "current_scene_id": payload.get("current_scene_id"),
             "data_source": payload.get("data_source"),
+            "stac_url": payload.get("stac_url"),
+            "collection": payload.get("collection"),
+            "provider_collection_status": "COLLECTED",
             "method": payload.get("method"),
             "scanned_at": payload.get("scanned_at"),
             "observation_mode": observation_mode,
@@ -760,9 +961,16 @@ def verify_cycle_claim(
     reverification_allowed = bool(existing_finding and existing_finding.status == "EVIDENCE_REQUESTED" and cycle.status == "EVIDENCE_ADDED")
     if verification and not reverification_allowed:
         raise HTTPException(status_code=409, detail="Re-verification is allowed only after an authority evidence request and new evidence")
-    observations = [item for item in cycle.evidence if item.observed_progress_pct is not None and item.evidence_type in {"FIELD_PROGRESS", "SATELLITE_OBSERVATION"}]
+    field_observations = sorted(
+        (item for item in cycle.evidence if item.observed_progress_pct is not None and item.evidence_type == "FIELD_PROGRESS"),
+        key=lambda item: (item.created_at, item.id),
+    )
+    active_satellite = active_satellite_observation(cycle.evidence)
+    observations = list(field_observations)
+    if active_satellite and active_satellite.observed_progress_pct is not None:
+        observations.append(active_satellite)
     observation_ids = [item.id for item in observations]
-    evidence_ids = [item.id for item in cycle.evidence]
+    evidence_ids = observation_ids
     previous_status = cycle.status
     if observations:
         observed = round(sum(item.observed_progress_pct for item in observations) / len(observations), 2)
@@ -824,12 +1032,12 @@ def verify_cycle_claim(
     )
     source_types = sorted({item.evidence_type for item in observations})
     field_values = [item.observed_progress_pct for item in observations if item.evidence_type == "FIELD_PROGRESS"]
-    satellite_values = [item.observed_progress_pct for item in observations if item.evidence_type == "SATELLITE_OBSERVATION"]
+    satellite_value = active_satellite.observed_progress_pct if active_satellite and active_satellite.observed_progress_pct is not None else None
     if len(source_types) < 2:
         corroboration_status = "INSUFFICIENT_EVIDENCE"
         corroboration_confidence = 0.0 if not source_types else 0.4
         corroboration_summary = "Fewer than two independent observation sources are available for corroboration."
-    elif field_values and satellite_values and abs(field_values[-1] - satellite_values[-1]) > CORROBORATION_TOLERANCE_PCT:
+    elif field_values and satellite_value is not None and abs(field_values[-1] - satellite_value) > CORROBORATION_TOLERANCE_PCT:
         corroboration_status = "INCONCLUSIVE"
         corroboration_confidence = 0.5
         corroboration_summary = "Independent field and satellite observations materially disagree."

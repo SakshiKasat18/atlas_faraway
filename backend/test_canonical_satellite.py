@@ -77,7 +77,9 @@ def test_refresh_semantics_use_sql_project_and_persist_new_observation(monkeypat
             "status": "AWAITING_DPR",
             "confidence": 0.8,
             "evidence": f"Observation {observed}%",
-            "data_source": "Mocked STAC boundary",
+            "data_source": "Sentinel-2 L2A via element84 earth-search STAC",
+            "stac_url": satellite.STAC_URL,
+            "collection": satellite.COLLECTION,
             "method": "Existing satellite engine",
             "baseline_date": project_config["baseline_date"],
             "current_date": "2026-01-07",
@@ -153,3 +155,97 @@ def test_canonical_route_has_no_registry_or_cache_reads():
     assert "projects_registry" not in source
     assert "satellite_cache" not in source
     assert "read_text" not in source
+
+
+def test_cmrl_chennai_metro_satellite_bbox_resolution(monkeypatch):
+    """
+    Focused test verifying that CMRL-P2-C4 resolves its canonical 4-value bbox
+    [80.15, 13.02, 80.27, 13.08] without error and satellite verification succeeds.
+    """
+    authority = client.post("/api/v1/auth/bootstrap-authority", json={
+        "email": "satellite-authority@example.com",
+        "password": "Password123!",
+        "full_name": "Satellite Authority",
+        "bootstrap_key": "atlas-authority-bootstrap-secret-2026",
+    }).json()
+    inspector = client.post("/api/v1/auth/register", json={
+        "email": "satellite-inspector@example.com",
+        "password": "Password123!",
+        "full_name": "Satellite Inspector",
+        "role": "INSPECTOR",
+    }).json()
+    db = SessionLocal()
+    try:
+        authority_user = db.query(models.User).filter(models.User.email == "satellite-authority@example.com").one()
+        project = models.Project(
+            id="CMRL-P2-C4",
+            name="Chennai Metro Rail Phase II Corridor 4",
+            client_authority="Chennai Metro Rail Limited (CMRL)",
+            project_type="rail",
+        )
+        dpr = models.DPRDocument(project=project, file_name="cmrl.pdf", file_path="/tmp/cmrl.pdf", file_size_bytes=1, sha256_hash="c" * 64)
+        baseline = models.ProjectBaseline(project=project, dpr_document=dpr, version_number=1, is_approved=True, approved_by_user_id=authority_user.id)
+        cycle = models.AssuranceCycle(project=project, baseline=baseline, sequence_number=1, period_start=datetime.date(2026, 9, 1), period_end=datetime.date(2026, 12, 31), baseline_progress_pct=45, created_by_user_id=authority_user.id)
+        db.add_all([project, dpr, baseline, cycle])
+        db.commit()
+        cycle_id = cycle.id
+    finally:
+        db.close()
+
+    captured_config = {}
+    def fake_analyze(project_id, current_date=None, run_ml=False, project_config=None, persist_cache=True):
+        captured_config.update(project_config)
+        return {
+            "id": project_id,
+            "bbox": project_config["bbox"],
+            "satellite_actual_pct": 42,
+            "status": "NORMAL",
+            "confidence": 0.85,
+            "evidence": "CMRL Corridor 4 observation.",
+            "data_source": "Sentinel-2 L2A via element84 earth-search STAC",
+            "stac_url": satellite.STAC_URL,
+            "collection": satellite.COLLECTION,
+            "method": "Existing satellite engine",
+            "baseline_date": project_config["baseline_date"],
+            "current_date": "2026-12-31",
+            "baseline_scene_id": "B_CMRL",
+            "current_scene_id": "C_CMRL",
+            "scanned_at": "2026-12-31T10:00:00Z",
+        }
+    monkeypatch.setattr(satellite, "analyze_project", fake_analyze)
+    res = client.post(f"/api/v1/assurance-cycles/{cycle_id}/evidence/satellite?refresh=true", json={}, headers=_headers(inspector))
+    assert res.status_code == 200
+    assert captured_config["bbox"] == [80.15, 13.02, 80.27, 13.08]
+    assert captured_config["baseline_date"] == "2021-06-01"
+
+
+def test_startup_sync_db_projects_with_registry():
+    """
+    Verifies that pre-existing database Project records with bbox=None
+    are automatically updated/backfilled from storage/projects_registry.json.
+    """
+    from main import sync_db_projects_with_registry
+    db = SessionLocal()
+    try:
+        proj = models.Project(
+            id="CMRL-P2-C4",
+            name="Chennai Metro Rail Phase II Corridor 4",
+            client_authority="Chennai Metro Rail Limited (CMRL)",
+            bbox=None,  # Pre-existing DB record created before registry update
+        )
+        db.merge(proj)
+        db.commit()
+
+        # Run startup sync
+        sync_db_projects_with_registry(db)
+
+        # Verify DB record is persisted with canonical bbox
+        reloaded = db.query(models.Project).filter(models.Project.id == "CMRL-P2-C4").one()
+        assert reloaded.bbox == [80.15, 13.02, 80.27, 13.08]
+        assert reloaded.latitude == 13.05
+        assert reloaded.longitude == 80.21
+        assert reloaded.planned_start_date == datetime.date(2021, 6, 1)
+    finally:
+        db.close()
+
+

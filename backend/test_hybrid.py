@@ -1,9 +1,8 @@
-import sys
 from geocoder import parse_google_maps_url
 from satellite import analyze_project
 import main
 
-def test():
+def run_hybrid_demo():
     url = "https://maps.google.com/?q=28.25,77.06"
     bbox = parse_google_maps_url(url)
     print(f"BBOX from URL: {bbox}")
@@ -26,4 +25,4 @@ def test():
     print(res)
 
 if __name__ == "__main__":
-    test()
+    run_hybrid_demo()

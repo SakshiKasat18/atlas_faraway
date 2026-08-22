@@ -57,6 +57,24 @@
       "baseline_date": "2020-12-15",
       "started": "2019-03-01",
       "registered_at": "2019-03-01T00:00:00Z"
+    },
+    "CMRL-P2-C4": {
+      "id": "CMRL-P2-C4",
+      "name": "Chennai Metro Rail Phase II Corridor 4",
+      "contractor": "L&T / CMRL",
+      "location": [
+        13.05,
+        80.21
+      ],
+      "bbox": [
+        80.15,
+        13.02,
+        80.27,
+        13.08
+      ],
+      "baseline_date": "2021-06-01",
+      "started": "2021-06-01",
+      "registered_at": "2021-06-01T00:00:00Z"
     }
   }
 }

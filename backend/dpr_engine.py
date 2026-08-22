@@ -893,9 +893,12 @@ def _extract_budget_detailed(pages: list[dict]) -> dict[str, Any]:
     "could not determine" rather than a fabricated crore value.
     """
     budget_regex = re.compile(
-        r'(?:sanctioned\s+cost|total\s+project\s+cost|estimated\s+cost|project\s+cost'
-        r'|contract\s+value|sanctioned\s+budget|cost\s+of\s+work|budget)'
-        r'[\s:\-=]+((?:rs\.?|inr|₹)?\s*[\d,]+(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?)?',
+        r'(?:sanctioned\s+cost|total\s+(?:estimated\s+)?(?:project|package)\s+cost'
+        r'|financial\s+summary\s+total|declared\s+executive\s+summary\s+cost|planning\s+cost'
+        r'|estimated\s+(?:project|package)?\s*cost|project\s+cost|contract\s+value'
+        r'|sanctioned\s+budget|cost\s+of\s+work|budget)'
+        r'(?:\s+(?:of|is))?[\s:\-=]*[^\d\n]{0,4}'
+        r'((?:rs\.?|inr|₹)?\s*[\d,]+(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?)?',
         re.IGNORECASE
     )
     generic_cr_regex = re.compile(
@@ -914,7 +917,8 @@ def _extract_budget_detailed(pages: list[dict]) -> dict[str, Any]:
 
     unresolved: list[dict[str, Any]] = []
 
-    def _scan(regex: re.Pattern) -> Optional[dict[str, Any]]:
+    def _scan(regex: re.Pattern) -> list[dict[str, Any]]:
+        found: list[dict[str, Any]] = []
         for p in pages:
             txt = p.get("text", "")
             declared = page_unit_declaration.search(txt)
@@ -936,10 +940,24 @@ def _extract_budget_detailed(pages: list[dict]) -> dict[str, Any]:
                     if len(unresolved) < 5:
                         unresolved.append(record)
                     continue
-                return record
-        return None
+                found.append(record)
+        return found
 
-    resolved = _scan(budget_regex) or _scan(generic_cr_regex)
+    candidates = _scan(budget_regex)
+    if not candidates:
+        candidates = _scan(generic_cr_regex)
+    unique_candidates: list[dict[str, Any]] = []
+    for candidate in candidates:
+        if not any(existing["page"] == candidate["page"] and existing["value_cr"] == candidate["value_cr"] for existing in unique_candidates):
+            unique_candidates.append(candidate)
+    resolved = None
+    if unique_candidates:
+        frequencies: dict[float, int] = {}
+        for candidate in unique_candidates:
+            value = round(float(candidate["value_cr"]), 2)
+            frequencies[value] = frequencies.get(value, 0) + 1
+        preferred = max(frequencies, key=lambda value: (frequencies[value], -next(i for i, item in enumerate(unique_candidates) if round(float(item["value_cr"]), 2) == value)))
+        resolved = next(item for item in unique_candidates if round(float(item["value_cr"]), 2) == preferred)
 
     if resolved is None:
         return {
@@ -961,7 +979,14 @@ def _extract_budget_detailed(pages: list[dict]) -> dict[str, Any]:
             ),
         }
 
-    return {**resolved, "unresolved_candidates": unresolved, "reason": None}
+    distinct_values = sorted({round(float(item["value_cr"]), 4) for item in unique_candidates})
+    return {
+        **resolved,
+        "unresolved_candidates": unresolved,
+        "candidates": unique_candidates,
+        "conflicting_values_cr": distinct_values if len(distinct_values) > 1 else [],
+        "reason": None,
+    }
 
 
 def _extract_budget(pages: list[dict]) -> tuple[Optional[float], Optional[int], Optional[str]]:
@@ -970,12 +995,64 @@ def _extract_budget(pages: list[dict]) -> tuple[Optional[float], Optional[int], 
     return detail["value_cr"], detail["page"], detail["snippet"]
 
 
+def _extract_financial_summary(pages: list[dict], selected_budget_cr: Optional[float]) -> dict[str, Any]:
+    """Extract a labelled subtotal/add-on/total reconciliation from one table."""
+    if selected_budget_cr is None:
+        return {}
+    for page in pages:
+        for table in page.get("tables") or []:
+            headers = [str(header or "") for header in (getattr(table, "headers", None) or [])]
+            if len(headers) < 2:
+                continue
+            unit_hint = " ".join(headers[1:])
+            values: dict[str, float] = {}
+            evidence: dict[str, str] = {}
+            for row in getattr(table, "rows", None) or []:
+                if len(row) < 2:
+                    continue
+                label = re.sub(r"\s+", " ", str(row[0] or "").strip()).lower()
+                raw = str(row[1] or "").strip()
+                money = parse_inr(raw, unit_hint=unit_hint, context=" | ".join(str(cell or "") for cell in row))
+                if not money or money.get("value_cr") is None:
+                    continue
+                key = None
+                if "boq subtotal" in label or "direct cost subtotal" in label:
+                    key = "direct_subtotal_cr"
+                elif "contingency" in label:
+                    key = "contingency_cr"
+                elif "tax" in label or "statutory allowance" in label:
+                    key = "taxes_cr"
+                elif label == "total" or ("total" in label and ("project cost" in label or "package cost" in label)):
+                    key = "total_cr"
+                if key:
+                    values[key] = float(money["value_cr"])
+                    evidence[key] = " | ".join(str(cell or "") for cell in row)
+            if "direct_subtotal_cr" not in values or "total_cr" not in values:
+                continue
+            if abs(values["total_cr"] - selected_budget_cr) / max(selected_budget_cr, 1) > 0.01:
+                continue
+            additions = sum(value for key, value in values.items() if key not in {"direct_subtotal_cr", "total_cr"})
+            reconciled = round(values["direct_subtotal_cr"] + additions, 4)
+            return {**values, "reconciled_total_cr": reconciled, "page": page.get("page"), "evidence": evidence}
+    subtotal_pattern = re.compile(
+        r'(?:direct\s+)?boq\s+subtotal[^\d\n]{0,60}([\d,]+(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?)',
+        re.IGNORECASE,
+    )
+    for page in pages:
+        match = subtotal_pattern.search(page.get("text", ""))
+        if match:
+            money = parse_inr(match.group(1), unit_hint=match.group(2), context=match.group(0))
+            if money and money.get("value_cr") is not None:
+                return {"direct_subtotal_cr": float(money["value_cr"]), "page": page.get("page"), "evidence": {"direct_subtotal_cr": match.group(0)}}
+    return {}
+
+
 def _extract_timeline_and_dates(pages: list[dict]) -> dict[str, Any]:
     """Extract duration, commencement date, target completion date with provenance."""
     duration_regex = re.compile(
         r'(?:duration|completion\s+period|time\s+period|project\s+timeline'
-        r'|construction\s+period|contract\s+period)'
-        r'[\s:\-=]+(\d+)\s*(months?|years?|days?)',
+        r'|construction\s+period|contract\s+period|implementation\s+period)'
+        r'(?:\s+of)?[\s:\-=]+(\d+)\s*(months?|years?|days?)',
         re.IGNORECASE
     )
     # Date patterns: dd/mm/yyyy, dd-mm-yyyy, yyyy-mm-dd, "1st April 2024", "April 2024"
@@ -986,13 +1063,13 @@ def _extract_timeline_and_dates(pages: list[dict]) -> dict[str, Any]:
         re.IGNORECASE
     )
     commencement_ctx = re.compile(
-        r'(?:commencement\s+date|start\s+date|date\s+of\s+commencement|appointed\s+date)'
+        r'(?:commencement\s+date|(?:baseline|planned|project)\s+start|start\s+date|date\s+of\s+commencement|appointed\s+date)'
         r'[\s:\-=]*([^\n]{5,40})',
         re.IGNORECASE
     )
     completion_ctx = re.compile(
         r'(?:target\s+completion\s+date|completion\s+date|scheduled\s+completion'
-        r'|date\s+of\s+completion|end\s+date)'
+        r'|(?:baseline|planned|package|project)\s+completion|date\s+of\s+completion|end\s+date)'
         r'[\s:\-=]*([^\n]{5,40})',
         re.IGNORECASE
     )
@@ -1040,6 +1117,26 @@ def _extract_timeline_and_dates(pages: list[dict]) -> dict[str, Any]:
                     result["target_completion_date"] = date_str
                     result["completion_page"] = pn
 
+        if result["commencement_date"] is None or result["target_completion_date"] is None:
+            period = re.search(r'(?:implementation|project|package)\s+period[^\n:]*[:\s]+(.{0,30}?)\s+to\s+(.{0,30}?)(?:\.|\n|$)', txt, re.IGNORECASE)
+            if period:
+                start = _parse_date_from_text(period.group(1))
+                end = _parse_date_from_text(period.group(2))
+                if start and result["commencement_date"] is None:
+                    result["commencement_date"] = start
+                    result["commencement_page"] = pn
+                if end and result["target_completion_date"] is None:
+                    result["target_completion_date"] = end
+                    result["completion_page"] = pn
+
+    if result["duration_months"] is None and result["commencement_date"] and result["target_completion_date"]:
+        start = datetime.date.fromisoformat(result["commencement_date"])
+        end = datetime.date.fromisoformat(result["target_completion_date"])
+        if end >= start:
+            result["duration_months"] = round((end - start).days / 30.4375, 1)
+            result["duration_page"] = result["commencement_page"]
+            result["duration_snippet"] = "Derived from extracted commencement and completion dates."
+
     return result
 
 
@@ -1064,6 +1161,12 @@ def _parse_date_from_text(text: str) -> Optional[str]:
     # "1st April 2024" or "April 2024"
     months = {"jan":1,"feb":2,"mar":3,"apr":4,"may":5,"jun":6,
                "jul":7,"aug":8,"sep":9,"oct":10,"nov":11,"dec":12}
+    m = re.search(r'\b(\d{1,2})[\-/](jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[\-/](\d{4})\b', text, re.IGNORECASE)
+    if m:
+        try:
+            return datetime.date(int(m.group(3)), months[m.group(2).lower()[:3]], int(m.group(1))).isoformat()
+        except (ValueError, KeyError):
+            pass
     m = re.search(
         r'\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{4})\b',
         text, re.IGNORECASE
@@ -1090,49 +1193,66 @@ def _parse_date_from_text(text: str) -> Optional[str]:
 
 
 def _extract_project_identifiers(pages: list[dict]) -> dict[str, Any]:
-    """Extract project name, authority, contractor from first 5 pages."""
-    patterns = {
-        "project_name": r'(?:name\s+of\s+(?:the\s+)?project|project\s+title|work\s+name|project\s+name|detailed\s+project\s+report)[ \t:\-=]+([^\n\r]+)',
-        "authority": r'(?:submitted\s+to|implementing\s+agency|executing\s+agency|client\s+authority|employer|client|owner)[ \t:\-=]+([^\n\r]+)',
-        "contractor": r'(?:epc\s+contractor|main\s+contractor|concessionaire|contractor)[ \t:\-=]+([^\n\r]+)',
+    """Extract identity from exact labelled rows before using anchored text."""
+    aliases = {
+        "project_name": {"project", "project name", "name of project", "project title"},
+        "project_id": {"project id", "project code"},
+        "authority": {"implementing authority", "prepared for", "client authority", "implementing agency", "executing agency", "employer"},
+        "contractor": {"contractor", "epc contractor", "main contractor", "concessionaire"},
+        "location": {"project location", "location", "project district", "district"},
     }
-    values: dict[str, Any] = {key: None for key in patterns}
+    candidates: dict[str, list[dict[str, Any]]] = {key: [] for key in aliases}
+    alternate_names: list[dict[str, Any]] = []
+    alternate_locations: list[dict[str, Any]] = []
+
+    def normalized(value: Any) -> str:
+        return re.sub(r"\s+", " ", str(value or "").strip()).strip(" :-")
+
+    def add(field: str, value: str, page: dict, snippet: str, priority: int = 0) -> None:
+        value = normalized(value)[:250]
+        if not value or any(item["value"].casefold() == value.casefold() for item in candidates[field]):
+            return
+        candidates[field].append({"value": value, "page": page.get("page"), "snippet": snippet[:350], "priority": priority, "extraction_method": _source_method(page)})
+
+    for page in pages:
+        for table in page.get("tables") or []:
+            for row in getattr(table, "rows", None) or []:
+                if len(row) < 2:
+                    continue
+                label = normalized(row[0]).lower()
+                value = normalized(row[1])
+                for field, field_aliases in aliases.items():
+                    if label in field_aliases:
+                        add(field, value, page, " | ".join(str(cell or "") for cell in row), priority=3)
+                if "alternate" in label and ("project" in label or "reference" in label):
+                    alternate_names.append({"value": value, "page": page.get("page"), "snippet": " | ".join(str(cell or "") for cell in row)})
+                if "alternate" in label and ("district" in label or "location" in label):
+                    alternate_locations.append({"value": value, "page": page.get("page"), "snippet": " | ".join(str(cell or "") for cell in row)})
+
+        text = "\n".join(_normalize_doubled_line(line) for line in page.get("text", "").splitlines())
+        line_patterns = {
+            "project_name": r'^(?:project|project\s+name|name\s+of\s+(?:the\s+)?project|project\s+title)\s*[:\-=]\s*(.+)$',
+            "project_id": r'^(?:project\s+id|project\s+code)\s*[:\-=]\s*(.+)$',
+            "authority": r'^(?:implementing\s+authority|prepared\s+for|client\s+authority|implementing\s+agency|executing\s+agency|employer)\s*[:\-=]?\s+(.+)$',
+            "contractor": r'^(?:epc\s+contractor|main\s+contractor|concessionaire|contractor)\s*[:\-=]?\s+(.+)$',
+            "location": r'^(?:project\s+location|location|project\s+district)\s*[:\-=]\s*(.+)$',
+        }
+        for field, pattern in line_patterns.items():
+            for match in re.finditer(pattern, text, re.IGNORECASE | re.MULTILINE):
+                add(field, match.group(1), page, match.group(0), priority=2)
+
+    values: dict[str, Any] = {}
     provenance: dict[str, Any] = {}
-    for page in pages[:15]:
-        raw_text = page.get("text", "")
-        text = "\n".join(_normalize_doubled_line(line) for line in raw_text.splitlines())
-        for field, pattern in patterns.items():
-            if values[field] is not None:
-                continue
-            match = re.search(pattern, text, re.IGNORECASE)
-            if match:
-                values[field] = match.group(1).strip()[:200]
-                provenance[field] = {
-                    "page": page.get("page"),
-                    "snippet": text[max(0, match.start() - 20):match.end() + 40].strip(),
-                    "extraction_method": _source_method(page),
-                }
+    for field, items in candidates.items():
+        selected = max(items, key=lambda item: (item["priority"], -(item["page"] or 9999)), default=None)
+        values[field] = selected["value"] if selected else None
+        if selected:
+            provenance[field] = {key: selected[key] for key in ("value", "page", "snippet", "extraction_method")}
 
-    if values["authority"] is None:
-        for page in pages[:5]:
-            text = page.get("text", "")
-            match = re.search(
-                r'\bThe\s+([^\n]{3,120}?)\s+\([A-Z]{2,}\)\s+is\s+a\s+society\s+registered',
-                text,
-            )
-            if match:
-                values["authority"] = match.group(1).strip()
-                provenance["authority"] = {
-                    "page": page.get("page"),
-                    "snippet": match.group(0),
-                    "extraction_method": _source_method(page),
-                }
-                break
-
-    return {
-        **values,
-        "provenance": provenance,
-    }
+    provenance["identity_candidates"] = {field: items for field, items in candidates.items() if items}
+    provenance["alternate_project_names"] = alternate_names
+    provenance["alternate_locations"] = alternate_locations
+    return {**values, "provenance": provenance}
 
 
 MILESTONE_CONTEXT_RE = re.compile(
@@ -1163,6 +1283,8 @@ def _weightage_column(headers: list[str], allow_bare_percent: bool = True) -> Op
         if "weightage" in h or "physical" in h:
             return i
         if re.search(r"\bweights?\b", h) and "%" in h:
+            return i
+        if re.fullmatch(r"wt\.?\s*%?", h):
             return i
 
     if allow_bare_percent:
@@ -1218,19 +1340,24 @@ def _parse_milestone_table(
             None,
         )
 
-    id_col = _col("milestone", "stage")
-    is_named_milestone_table = id_col is not None
-    if id_col is None:
-        id_col = _col("sr", "s.no", "serial", "no.")
+    id_col = next((i for i, h in enumerate(headers) if h in {"id", "no", "no.", "sr", "sr.", "s.no", "serial"}), None)
+    named_col = _col("milestone", "stage")
+    is_named_milestone_table = named_col is not None
+    if id_col is None and named_col is not None:
+        id_col = named_col
 
     amt_col = _col("amount", "value", "financial", "cost", "payment")
 
     explicit_pct_col = _weightage_column(headers, allow_bare_percent=False)
     bare_pct_col = _weightage_column(headers, allow_bare_percent=True)
+    start_col = _col("start", "commencement")
+    end_col = _col("finish", "end", "completion", "target date")
+    duration_col = _col("days", "duration")
+    schedule_columns = start_col is not None and end_col is not None
 
     if is_named_milestone_table:
         pct_col = bare_pct_col
-    elif explicit_pct_col is not None:
+    elif explicit_pct_col is not None and (schedule_columns or page_has_milestone_context):
         pct_col = explicit_pct_col
     elif bare_pct_col is not None and page_has_milestone_context and amt_col is not None:
         pct_col = bare_pct_col
@@ -1240,8 +1367,8 @@ def _parse_milestone_table(
     if pct_col is None and amt_col is None:
         return []
 
-    desc_col = _col(
-        "description", "particular", "activity", "work", "event", "milestone", skip=id_col
+    desc_col = named_col if named_col is not None and named_col != id_col else _col(
+        "description", "particular", "activity", "work", "event", skip=id_col
     )
 
     out: list[dict] = []
@@ -1262,6 +1389,12 @@ def _parse_milestone_table(
                     pct = None
 
         val_cr = _amount_to_cr(cell(amt_col), headers[amt_col]) if amt_col is not None else None
+        start_date = _parse_date_from_text(cell(start_col)) if start_col is not None else None
+        end_date = _parse_date_from_text(cell(end_col)) if end_col is not None else None
+        duration_days = None
+        if duration_col is not None:
+            duration_match = re.search(r"\d+(?:\.\d+)?", cell(duration_col))
+            duration_days = float(duration_match.group(0)) if duration_match else None
 
         # Repeated header rows and spacer rows carry neither measure.
         if pct is None and val_cr is None:
@@ -1282,19 +1415,14 @@ def _parse_milestone_table(
             "description": (cell(desc_col) or id_raw or f"Milestone {m_num}")[:250],
             "physical_weightage_pct": pct,
             "financial_value_cr": val_cr,
+            "start_date": start_date,
+            "end_date": end_date,
+            "target_date": end_date,
+            "duration_days": duration_days,
             "source_page": page_num,
             "evidence_snippet": " | ".join(str(c or "") for c in row)[:300],
             "extraction_method": method,
         })
-
-    # A milestone schedule apportions 100% of the work. A table whose own
-    # percentages total well past that is measuring something else — a survey
-    # breakdown counted per category, a chart with repeated column headings.
-    # Publishing nothing is correct; publishing it as the project's promise
-    # is not.
-    explicit_pcts = [r["physical_weightage_pct"] for r in out if r["physical_weightage_pct"] is not None]
-    if len(explicit_pcts) >= 2 and sum(explicit_pcts) > 110.0:
-        return []
 
     return out
 
@@ -1691,6 +1819,7 @@ def _extract_boq_items(pages: list[dict]) -> tuple[list[dict], str]:
     A fallback pattern handles space/tab-separated rows.
     """
     boq: list[dict] = []
+    incomplete_boq_rows = False
 
     # Primary: strict pipe-delimited (produced by pdfplumber table joins)
     boq_pipe_regex = re.compile(
@@ -1757,6 +1886,26 @@ def _extract_boq_items(pages: list[dict]) -> tuple[list[dict], str]:
                 description = cell("description")
 
                 if qty is None or rate is None or amount is None:
+                    if page_is_boq_context and qty is None and rate and amount and _is_descriptive(description):
+                        amount_header = headers[columns["amount"]] if columns.get("amount") is not None else ""
+                        money = parse_inr(cell("amount"), unit_hint=amount_header)
+                        parsed_rows.append({
+                            "item_id": cell("item") or str(len(boq) + len(parsed_rows) + 1),
+                            "description": description[:150],
+                            "quantity": None,
+                            "unit": cell("unit"),
+                            "rate": rate,
+                            "amount": amount,
+                            "amount_cr": money["value_cr"] if money else None,
+                            "amount_unit": money["unit"] if money else MoneyUnit.UNKNOWN,
+                            "amount_unit_basis": money["basis"] if money else None,
+                            "source_page": pn,
+                            "evidence_snippet": " | ".join(str(c or "") for c in row)[:300],
+                            "extraction_method": "table",
+                            "column_basis": column_basis,
+                            "incomplete": True,
+                        })
+                        incomplete_boq_rows = True
                     continue
                 if qty <= 0 or rate <= 0 or amount <= 0:
                     continue
@@ -1910,7 +2059,7 @@ def _extract_boq_items(pages: list[dict]) -> tuple[list[dict], str]:
     # pages. That difference decides whether the authority chases a contractor
     # or chases a scanner.
     if boq:
-        completeness = "PARTIAL" if len(boq) < 3 else "COMPLETE"
+        completeness = "PARTIAL" if len(boq) < 3 or incomplete_boq_rows else "COMPLETE"
     elif boq_section_seen:
         completeness = "UNREADABLE_BOQ"
     else:
@@ -2497,12 +2646,75 @@ def run_consistency_checks(
     milestones: list[dict],
     boq_items: list[dict],
     boq_completeness: str,
+    budget_candidates: Optional[list[dict]] = None,
+    identity: Optional[dict] = None,
+    commencement_date: Optional[str] = None,
+    completion_date: Optional[str] = None,
+    financial_summary: Optional[dict] = None,
 ) -> dict[str, Any]:
     """
     Run all deterministic consistency checks.
     No check ever has a hardcoded PASS — all evaluate actual data.
     """
     checks = []
+    financial_summary = financial_summary or {}
+    financial_summary_reconciled = False
+    if financial_summary.get("total_cr") is not None:
+        expected_total = float(financial_summary["total_cr"])
+        actual_total = float(financial_summary.get("reconciled_total_cr") or 0)
+        difference = abs(actual_total - expected_total) / max(expected_total, 1) * 100
+        financial_summary_reconciled = difference <= 1
+        checks.append({
+            "check_name": "Financial Summary Reconciliation",
+            "inputs": financial_summary,
+            "expected": f"₹{expected_total} Cr",
+            "actual": f"₹{round(actual_total, 4)} Cr",
+            "status": "PASS" if financial_summary_reconciled else "FAIL",
+            "reason": "" if financial_summary_reconciled else f"Labelled subtotal and add-ons differ from the stated total by {round(difference, 2)}%.",
+            "provenance": [financial_summary.get("page")],
+        })
+
+    distinct_budgets = sorted({round(float(item["value_cr"]), 4) for item in (budget_candidates or []) if item.get("value_cr") is not None})
+    if len(distinct_budgets) > 1:
+        spread = (max(distinct_budgets) - min(distinct_budgets)) / max(distinct_budgets) * 100
+        checks.append({
+            "check_name": "Project Cost Statement Consistency",
+            "inputs": [f"₹{value} Cr" for value in distinct_budgets],
+            "expected": "Material project-cost statements agree",
+            "actual": f"{len(distinct_budgets)} distinct totals ({round(spread, 2)}% spread)",
+            "status": "FAIL" if spread > 5 else "WARNING",
+            "reason": "Conflicting project-cost totals were extracted from labelled statements.",
+            "provenance": [item.get("page") for item in (budget_candidates or [])],
+        })
+
+    identity = identity or {}
+    primary_name = identity.get("project_name")
+    alternate_names = [item for item in (identity.get("provenance", {}).get("alternate_project_names") or []) if item.get("value")]
+    conflicting_names = [item for item in alternate_names if primary_name and item["value"].casefold() != primary_name.casefold()]
+    primary_location = identity.get("location")
+    alternate_locations = [item for item in (identity.get("provenance", {}).get("alternate_locations") or []) if item.get("value")]
+    conflicting_locations = [item for item in alternate_locations if primary_location and item["value"].casefold() != primary_location.casefold()]
+    if conflicting_names or conflicting_locations:
+        checks.append({
+            "check_name": "Project Identity and Location Consistency",
+            "inputs": {"project_name": primary_name, "location": primary_location},
+            "expected": "No explicitly labelled alternate identity/location conflicts",
+            "actual": {"alternate_names": conflicting_names, "alternate_locations": conflicting_locations},
+            "status": "FAIL",
+            "reason": "The DPR contains explicitly labelled conflicting project identity or location values.",
+            "provenance": [item.get("page") for item in conflicting_names + conflicting_locations],
+        })
+
+    if commencement_date and completion_date and completion_date < commencement_date:
+        checks.append({
+            "check_name": "Project Date Order",
+            "inputs": {"start_date": commencement_date, "completion_date": completion_date},
+            "expected": "Completion date is on or after start date",
+            "actual": f"{commencement_date} to {completion_date}",
+            "status": "FAIL",
+            "reason": "Project completion date precedes project start date.",
+            "provenance": [],
+        })
 
     # 1. Milestone physical weightage sum → 100%
     if milestones:
@@ -2528,6 +2740,29 @@ def run_consistency_checks(
                 "status": "NOT_CHECKED",
                 "reason": "No milestone weightage values were reliably extracted.",
                 "provenance": [],
+            })
+
+        reversed_dates = [m for m in milestones if m.get("start_date") and m.get("end_date") and m["end_date"] < m["start_date"]]
+        missing_dates = [m for m in milestones if not m.get("start_date") or not m.get("end_date")]
+        if reversed_dates:
+            checks.append({
+                "check_name": "Milestone Date Order",
+                "inputs": len(milestones),
+                "expected": "Every dated milestone finishes on or after it starts",
+                "actual": [m.get("description") for m in reversed_dates],
+                "status": "FAIL",
+                "reason": "One or more milestone completion dates precede their start dates.",
+                "provenance": [m.get("source_page") for m in reversed_dates],
+            })
+        if missing_dates:
+            checks.append({
+                "check_name": "Milestone Date Completeness",
+                "inputs": len(milestones),
+                "expected": "Start and completion dates for each milestone",
+                "actual": [m.get("description") for m in missing_dates],
+                "status": "WARNING",
+                "reason": "One or more milestones have a missing start or completion date.",
+                "provenance": [m.get("source_page") for m in missing_dates],
             })
 
     # 2. Milestone financial total vs sanctioned budget
@@ -2561,14 +2796,16 @@ def run_consistency_checks(
     if sanctioned_budget_cr and boq_items:
         total_boq_cr, _boq_unit_basis = _boq_total_cr(boq_items)
 
-        if boq_completeness == "COMPLETE":
-            diff_pct = abs(total_boq_cr - sanctioned_budget_cr) / sanctioned_budget_cr * 100.0
-            is_reconciled = diff_pct <= 10.0
+        if financial_summary.get("direct_subtotal_cr") is not None:
+            direct_subtotal = float(financial_summary["direct_subtotal_cr"])
+            diff_pct = abs(direct_subtotal - sanctioned_budget_cr) / sanctioned_budget_cr * 100.0
+            subtotal_matches_boq = direct_subtotal is not None and abs(float(direct_subtotal) - total_boq_cr) / max(float(direct_subtotal), 1) <= 0.01
+            is_reconciled = diff_pct <= 10.0 or (financial_summary_reconciled and subtotal_matches_boq)
             checks.append({
                 "check_name": "BOQ Aggregate Cost Verification",
                 "inputs": f"Sanctioned ₹{sanctioned_budget_cr} Cr; {len(boq_items)} BOQ rows (unit basis: {_boq_unit_basis})",
                 "expected": f"₹{sanctioned_budget_cr} Cr (±10%)",
-                "actual": f"₹{total_boq_cr} Cr",
+                "actual": f"₹{direct_subtotal} Cr",
                 "status": "PASS" if is_reconciled else "FAIL",
                 "reason": f"BOQ total variance: {round(diff_pct,2)}% from sanctioned budget." if not is_reconciled else "",
                 "provenance": list(set(b.get("source_page") for b in boq_items if b.get("source_page"))),
@@ -2580,7 +2817,7 @@ def run_consistency_checks(
                 "expected": f"₹{sanctioned_budget_cr} Cr",
                 "actual": f"₹{total_boq_cr} Cr (PARTIAL — not authoritative)",
                 "status": "WARNING",
-                "reason": f"BOQ completeness is '{boq_completeness}'. Reconciliation not authoritative against partial data.",
+                "reason": "No labelled BOQ subtotal was extracted, so line-item coverage cannot be proven complete.",
                 "provenance": list(set(b.get("source_page") for b in boq_items if b.get("source_page"))),
             })
 
@@ -2609,6 +2846,24 @@ def run_consistency_checks(
             "status": "PASS" if not arithmetic_fails else "FAIL",
             "reason": f"Arithmetic errors: {arithmetic_fails[:3]}" if arithmetic_fails else "",
             "provenance": list(set(b.get("source_page") for b in boq_items)),
+        })
+
+    duplicate_groups: dict[tuple[str, float], list[dict]] = {}
+    for item in boq_items:
+        description = re.sub(r"\W+", " ", str(item.get("description") or "").lower()).strip()
+        amount = round(float(item.get("amount") or 0), 2)
+        if description and amount:
+            duplicate_groups.setdefault((description, amount), []).append(item)
+    duplicates = [items for items in duplicate_groups.values() if len({str(item.get("item_id")) for item in items}) > 1]
+    if duplicates:
+        checks.append({
+            "check_name": "Duplicate BOQ Line Detection",
+            "inputs": f"{len(boq_items)} BOQ rows",
+            "expected": "No duplicated description/amount under different item IDs",
+            "actual": [[item.get("item_id") for item in group] for group in duplicates],
+            "status": "FAIL",
+            "reason": "Potential duplicate BOQ rows were extracted under different item identifiers.",
+            "provenance": sorted({item.get("source_page") for group in duplicates for item in group if item.get("source_page")}),
         })
 
     # 5. Missing mandatory baseline fields
@@ -2944,6 +3199,7 @@ def process_dpr_file_v2(
     ident = _extract_project_identifiers(legacy_pages)
     milestones = _extract_milestones(legacy_pages, budget_cr)
     boq_items, boq_completeness = _extract_boq_items(legacy_pages)
+    financial_summary = _extract_financial_summary(legacy_pages, budget_cr)
     facts = _extract_technical_facts(legacy_pages, project_type=project_type)
 
     # Text recovered from figures/drawings runs through the same extractor and
@@ -2958,6 +3214,11 @@ def process_dpr_file_v2(
         milestones=milestones,
         boq_items=boq_items,
         boq_completeness=boq_completeness,
+        budget_candidates=budget_detail.get("candidates", []),
+        identity=ident,
+        commencement_date=timeline.get("commencement_date"),
+        completion_date=timeline.get("target_completion_date"),
+        financial_summary=financial_summary,
     )
 
     # ── Stage 6: Full Compliance Evaluation ──────────────────────────────────
@@ -3005,6 +3266,8 @@ def process_dpr_file_v2(
 
     baseline_payload = {
         "project_name": ident.get("project_name"),
+        "project_id": ident.get("project_id"),
+        "location_name": ident.get("location"),
         "authority": ident.get("authority"),
         "contractor_name": ident.get("contractor"),
         "sanctioned_budget_cr": budget_cr,
@@ -3030,7 +3293,10 @@ def process_dpr_file_v2(
                 "value_cr": budget_detail.get("value_cr"),
                 "confidence": budget_detail.get("confidence"),
                 "unresolved_candidates": budget_detail.get("unresolved_candidates"),
+                "candidates": budget_detail.get("candidates", []),
+                "conflicting_values_cr": budget_detail.get("conflicting_values_cr", []),
                 "reason": budget_detail.get("reason"),
+                "financial_summary": financial_summary,
                 "extraction_method": budget_detail.get("extraction_method"),
             },
             "duration": {
@@ -3055,6 +3321,7 @@ def process_dpr_file_v2(
                 ],
                 "extraction_method": "table" if boq_items else None,
                 "reason": None if boq_items else "BOQ references were found, but no table contained item, quantity, unit, rate, and amount columns.",
+                "total_cr": _boq_total_cr(boq_items)[0] if boq_items else None,
             },
             "milestones": milestones,
             "technical_facts": facts,

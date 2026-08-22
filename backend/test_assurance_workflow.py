@@ -149,7 +149,9 @@ def test_complete_assurance_workflow_and_project_journey(monkeypatch):
         "status": "AWAITING_DPR",
         "confidence": 0.88,
         "evidence": "Deterministic satellite observation indicates 59% physical progress.",
-        "data_source": "Test STAC",
+        "data_source": "Sentinel-2 L2A via element84 earth-search STAC",
+        "stac_url": satellite.STAC_URL,
+        "collection": satellite.COLLECTION,
         "method": "Existing satellite engine",
         "baseline_date": "2024-01-01",
         "current_date": "2026-08-28",
@@ -361,8 +363,14 @@ def test_satellite_adapter_uses_canonical_sql_project_configuration(monkeypatch)
             "status": "NORMAL",
             "confidence": 0.8,
             "evidence": "Live canonical project observation.",
-            "data_source": "Test STAC",
+            "data_source": "Sentinel-2 L2A via element84 earth-search STAC",
+            "stac_url": satellite.STAC_URL,
+            "collection": satellite.COLLECTION,
             "method": "Existing satellite engine",
+            "baseline_date": "2024-01-01",
+            "current_date": "2026-11-07",
+            "baseline_scene_id": "S2-BASELINE-TEST-SCENE",
+            "current_scene_id": "S2-CURRENT-TEST-SCENE",
             "scanned_at": "2026-11-07T10:00:00Z",
         }
     monkeypatch.setattr(satellite, "analyze_project", fake_analyze)
@@ -373,3 +381,166 @@ def test_satellite_adapter_uses_canonical_sql_project_configuration(monkeypatch)
     assert captured["persist_cache"] is False
     assert result.json()["metadata"]["observation_mode"] == "LIVE"
     assert result.json()["source"] == "SATELLITE"
+
+
+def test_milestone_to_cycle_linkage_valid_submission():
+    """
+    Focused regression test for CMRL-P2-C4 canonical milestone submission:
+    - Active assurance cycle (e.g. 2026-09-01 -> 2026-12-31)
+    - Milestone 05 on cycle baseline submitted via canonical UUID, sequence string ('5' / '05'), or name ('Milestone 05')
+    - Verifies proper linkage and persistence with canonical milestone UUID.
+    """
+    authority, contractor, _ = _users()
+    db = SessionLocal()
+    try:
+        # Create dedicated project and baseline
+        proj = models.Project(
+            id="CMRL-P2-C4",
+            name="Chennai Metro Rail Phase II Corridor 4",
+            client_authority="Chennai Metro Rail Limited (CMRL)",
+            project_type="rail",
+        )
+        db.merge(proj)
+        db.commit()
+
+        authority_user = db.query(models.User).filter(models.User.email == "workflow-authority@example.com").one()
+        dpr = models.DPRDocument(
+            id="dpr-cmrl-p2-c4",
+            project_id="CMRL-P2-C4",
+            file_name="CMRL_Phase_II_Corridor_4.pdf",
+            file_path="/tmp/cmrl.pdf",
+            file_size_bytes=1000,
+            sha256_hash="c" * 64,
+            validation_status=models.DPRValidationStatus.BASELINE_READY,
+            page_count=20,
+            uploaded_by_user_id=authority_user.id,
+        )
+        db.merge(dpr)
+        db.flush()
+
+        baseline = models.ProjectBaseline(
+            id="baseline-cmrl-p2-c4-v1",
+            project_id="CMRL-P2-C4",
+            dpr_document_id=dpr.id,
+            version_number=1,
+            is_approved=True,
+            approved_by_user_id=authority_user.id,
+            project_name="Chennai Metro Rail Phase II Corridor 4",
+            sanctioned_budget_cr=5400.0,
+        )
+        db.merge(baseline)
+        db.flush()
+
+        # Seed milestones 1 through 5
+        m5 = models.Milestone(
+            id="ms-cmrl-05-uuid",
+            project_id="CMRL-P2-C4",
+            baseline_id=baseline.id,
+            sequence_order=5,
+            name="Milestone 05",
+            description="Underground Station Box & Cross-over Structure",
+            physical_weightage_pct=20.0,
+            financial_value_cr=1080.0,
+        )
+        db.merge(m5)
+        db.commit()
+    finally:
+        db.close()
+
+    # Start active assurance cycle: 2026-09-01 -> 2026-12-31
+    cycle_res = client.post("/api/v1/projects/CMRL-P2-C4/assurance-cycles", json={
+        "baseline_id": "baseline-cmrl-p2-c4-v1",
+        "period_start": "2026-09-01",
+        "period_end": "2026-12-31",
+        "baseline_progress_pct": 45,
+    }, headers=_headers(authority))
+    assert cycle_res.status_code == 200
+    cycle_id = cycle_res.json()["id"]
+
+    # 1. Submit claim using sequence number string (as sent by dropdowns rendering sequence)
+    claim_res1 = client.post(f"/api/v1/assurance-cycles/{cycle_id}/claims", json={
+        "claimed_progress_pct": 50,
+        "milestone_id": "5",
+        "completed_milestone_ids": ["5"],
+        "issues": "None",
+    }, headers=_headers(contractor))
+    assert claim_res1.status_code == 200
+    claim1 = claim_res1.json()
+    assert claim1["milestone_id"] == "ms-cmrl-05-uuid", "Should resolve to canonical milestone UUID"
+    assert claim1["completed_milestone_ids"] == ["ms-cmrl-05-uuid"]
+
+
+def test_milestone_to_cycle_linkage_rejects_other_baseline_milestone():
+    """
+    Focused regression test verifying that milestones from another baseline or project
+    are strictly rejected with 404 "Milestone does not belong to the cycle baseline".
+    """
+    authority, contractor, _ = _users()
+    db = SessionLocal()
+    try:
+        authority_user = db.query(models.User).filter(models.User.email == "workflow-authority@example.com").one()
+        # Create Project A & Baseline A
+        proj_a = models.Project(id="PROJ-A", name="Project A", client_authority="Auth A", project_type="road")
+        db.merge(proj_a)
+        dpr_a = models.DPRDocument(
+            id="dpr-a", project_id="PROJ-A", file_name="a.pdf", file_path="/tmp/a.pdf",
+            file_size_bytes=100, sha256_hash="a" * 64, validation_status=models.DPRValidationStatus.BASELINE_READY,
+            uploaded_by_user_id=authority_user.id,
+        )
+        db.merge(dpr_a)
+        bl_a = models.ProjectBaseline(
+            id="bl-a", project_id="PROJ-A", dpr_document_id=dpr_a.id, version_number=1,
+            is_approved=True, approved_by_user_id=authority_user.id,
+        )
+        db.merge(bl_a)
+        m_a = models.Milestone(
+            id="ms-a-01", project_id="PROJ-A", baseline_id=bl_a.id, sequence_order=1, name="Milestone A1"
+        )
+        db.merge(m_a)
+
+        # Create Project B & Baseline B with milestone B1
+        proj_b = models.Project(id="PROJ-B", name="Project B", client_authority="Auth B", project_type="road")
+        db.merge(proj_b)
+        dpr_b = models.DPRDocument(
+            id="dpr-b", project_id="PROJ-B", file_name="b.pdf", file_path="/tmp/b.pdf",
+            file_size_bytes=100, sha256_hash="b" * 64, validation_status=models.DPRValidationStatus.BASELINE_READY,
+            uploaded_by_user_id=authority_user.id,
+        )
+        db.merge(dpr_b)
+        bl_b = models.ProjectBaseline(
+            id="bl-b", project_id="PROJ-B", dpr_document_id=dpr_b.id, version_number=1,
+            is_approved=True, approved_by_user_id=authority_user.id,
+        )
+        db.merge(bl_b)
+        m_b = models.Milestone(
+            id="ms-b-01", project_id="PROJ-B", baseline_id=bl_b.id, sequence_order=1, name="Milestone B1"
+        )
+        db.merge(m_b)
+        db.commit()
+    finally:
+        db.close()
+
+    # Start cycle for Project A
+    cycle_a = client.post("/api/v1/projects/PROJ-A/assurance-cycles", json={
+        "baseline_id": "bl-a",
+        "period_start": "2026-09-01",
+        "period_end": "2026-09-30",
+        "baseline_progress_pct": 10,
+    }, headers=_headers(authority)).json()
+
+    # 1. Attempt to submit claim on Cycle A with Milestone from Baseline B
+    res_foreign = client.post(f"/api/v1/assurance-cycles/{cycle_a['id']}/claims", json={
+        "claimed_progress_pct": 15,
+        "milestone_id": "ms-b-01",
+    }, headers=_headers(contractor))
+    assert res_foreign.status_code == 404
+    assert res_foreign.json()["detail"] == "Milestone does not belong to the cycle baseline"
+
+    # 2. Attempt to submit claim with fake/non-existent milestone ID
+    res_fake = client.post(f"/api/v1/assurance-cycles/{cycle_a['id']}/claims", json={
+        "claimed_progress_pct": 15,
+        "milestone_id": "non-existent-milestone-99",
+    }, headers=_headers(contractor))
+    assert res_fake.status_code == 404
+    assert res_fake.json()["detail"] == "Milestone does not belong to the cycle baseline"
+

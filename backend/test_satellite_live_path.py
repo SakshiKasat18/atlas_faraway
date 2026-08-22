@@ -7,7 +7,7 @@ engine. They mock only the external provider boundary — `satellite.analyze_pro
 
 The provider call itself cannot be asserted here without hitting the network;
 that is covered by a real live run recorded separately, and by the opt-in
-`test_08_live_provider_reachable` below (set ATLAS_LIVE_SATELLITE=1).
+`test_13_live_provider_reachable` below (set ATLAS_LIVE_SATELLITE=1).
 
 Context: a mocked observation from a workflow test (24%, "Test STAC", no scene
 ids, no acquisition dates) once reached the running dashboard, because the test
@@ -24,10 +24,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 import models
+import assurance_router
 import satellite
 from api_router import seed_demo_users
 from database import Base, SessionLocal, engine
 from main import app
+from storage_service import LocalStorageProvider
 
 client = TestClient(app)
 
@@ -105,10 +107,14 @@ def _fake_payload(project_id: str, pct: float = 41.5, scene: str = "S2C_43RGM_20
         "method": "Multi-index land-cover classification",
         "baseline_date": "2021-12-25",
         "current_date": "2026-07-12",
+        "baseline_acquired_at": "2021-12-25T05:18:39+00:00",
+        "current_acquired_at": "2026-07-12T05:21:17+00:00",
         "baseline_scene_id": "S2A_43RGM_20211225_1_L2A",
         "current_scene_id": scene,
         "bbox": BBOX,
         "scanned_at": "2026-08-22T16:38:49+00:00",
+        "stac_url": satellite.STAC_URL,
+        "collection": satellite.COLLECTION,
         "status": "AWAITING_DPR",
     }
 
@@ -254,10 +260,14 @@ def test_07_result_becomes_evidence_artifact_with_real_provenance(monkeypatch):
         assert provenance.get(field), f"provenance is missing {field}"
     assert provenance["bbox"] == BBOX
     assert provenance["current_scene_id"] == "S2C_43RGM_20260712_0_L2A"
+    assert provenance["current_acquired_at"] == "2026-07-12T05:21:17+00:00"
+    assert provenance["stac_url"] == satellite.STAC_URL
+    assert provenance["collection"] == satellite.COLLECTION
+    assert provenance["provider_collection_status"] == "COLLECTED"
 
     # captured_at is when the imagery was acquired, not when Atlas ran.
     assert body["captured_at"] is not None, "scene acquisition date was not recorded"
-    assert body["captured_at"].startswith("2026-07-12")
+    assert body["captured_at"].startswith("2026-07-12T05:21:17")
 
     db = SessionLocal()
     try:
@@ -331,13 +341,61 @@ def test_10_provider_failure_is_reported_not_fabricated(monkeypatch):
         db.close()
 
 
+def test_11_generated_image_is_snapshotted_under_the_artifact(monkeypatch, tmp_path):
+    _, cycle_id = _seed_cycle()
+    monkeypatch.setattr(assurance_router, "storage", LocalStorageProvider(tmp_path))
+    staged = []
+
+    def fake_analyze(project_id, current_date=None, run_ml=False, project_config=None, persist_cache=True):
+        namespace = project_config["asset_namespace"]
+        source = satellite.CACHE_DIR / f"{namespace}_rgb_baseline.png"
+        source.write_bytes(b"provider-derived-image")
+        staged.append(source)
+        result = _fake_payload(project_id)
+        result["asset_namespace"] = namespace
+        result["images"] = {"rgb_baseline": f"/sat/{source.name}"}
+        return result
+
+    try:
+        monkeypatch.setattr(satellite, "analyze_project", fake_analyze)
+        response = _post_satellite(cycle_id, refresh=True)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        image_url = body["metadata"]["images"]["rgb_baseline"]
+        assert body["id"] in image_url
+        storage_key = image_url.removeprefix("/static/dpr_uploads/")
+        assert (tmp_path / storage_key).read_bytes() == b"provider-derived-image"
+    finally:
+        for source in staged:
+            source.unlink(missing_ok=True)
+
+
+def test_12_non_production_provider_result_is_rejected(monkeypatch):
+    _, cycle_id = _seed_cycle()
+
+    def payload(project_id):
+        result = _fake_payload(project_id)
+        result["data_source"] = "Test STAC"
+        return result
+
+    _capture_analyze(monkeypatch, payload_factory=payload)
+    response = _post_satellite(cycle_id, refresh=True)
+    assert response.status_code == 502
+    assert "production data source" in response.json()["detail"]
+    db = SessionLocal()
+    try:
+        assert db.query(models.EvidenceArtifact).count() == 0
+    finally:
+        db.close()
+
+
 # ── Opt-in: real provider reachability (no raster reads) ─────────────────────
 
 @pytest.mark.skipif(
     not os.environ.get("ATLAS_LIVE_SATELLITE"),
     reason="set ATLAS_LIVE_SATELLITE=1 to hit the real STAC provider",
 )
-def test_11_live_provider_reachable():
+def test_13_live_provider_reachable():
     """Hits the configured STAC endpoint for real. Search only — no band reads."""
     from pystac_client import Client
 
