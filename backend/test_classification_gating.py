@@ -76,9 +76,9 @@ def test_uncertain_classification_persists_provisional_intelligence_without_base
         headers=headers,
     )
     dpr_id = upload.json()["dpr_id"]
-    before = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+    before = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
     processed = client.post(f"/api/v1/dprs/{dpr_id}/process", headers=headers)
-    after = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+    after = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
 
     assert processed.status_code == 200
     payload = processed.json()

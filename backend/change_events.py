@@ -40,7 +40,7 @@ def record_change_event(
         actor_role=actor.role if actor else "SYSTEM",
         reason=reason,
         details=details,
-        timestamp=datetime.datetime.now(datetime.UTC).replace(tzinfo=None),
+        timestamp=datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None),
     )
     db.add(entry)
     return entry

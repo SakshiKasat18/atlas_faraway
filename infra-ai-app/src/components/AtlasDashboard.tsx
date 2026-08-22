@@ -56,6 +56,8 @@ import {
   atlasImportSatelliteEvidence,
   atlasVerifyAssuranceCycle,
   atlasDecideFinding,
+  atlasGenerateAssuranceReport,
+  atlasCloseAssuranceCycle,
   type AtlasUser,
   type AtlasProject,
   type AtlasDprDocument,
@@ -67,11 +69,8 @@ import {
   type AtlasEvidenceSummary,
   type AtlasEvidenceModule,
   type AtlasAssuranceCycle,
+  type AtlasEvidenceArtifact,
 } from "@/lib/atlasApi";
-import { SatelliteView } from "@/components/SatelliteView";
-import { SiteGuard } from "@/components/SiteGuard";
-import { TruthLens } from "@/components/TruthLens";
-import { GovernanceEventsProvider } from "@/lib/governanceEvents";
 
 // ── Helpers & Badges ──────────────────────────────────────────────────────────
 
@@ -625,9 +624,9 @@ export function AtlasDashboard({ user, onLogout }: Props) {
     await refreshAssuranceState();
   };
 
-  const importSatelliteEvidence = async () => {
+  const importSatelliteEvidence = async (refresh = false) => {
     if (!assuranceCycle) return;
-    await atlasImportSatelliteEvidence(assuranceCycle.id);
+    await atlasImportSatelliteEvidence(assuranceCycle.id, refresh);
     await refreshAssuranceState();
   };
 
@@ -639,6 +638,18 @@ export function AtlasDashboard({ user, onLogout }: Props) {
 
   const decideFinding = async (findingId: string, decision: string, reason: string) => {
     await atlasDecideFinding(findingId, decision, reason);
+    await refreshAssuranceState();
+  };
+
+  const generateReport = async () => {
+    if (!assuranceCycle) return;
+    await atlasGenerateAssuranceReport(assuranceCycle.id);
+    await refreshAssuranceState();
+  };
+
+  const closeCycle = async (reason: string) => {
+    if (!assuranceCycle) return;
+    await atlasCloseAssuranceCycle(assuranceCycle.id, reason);
     await refreshAssuranceState();
   };
 
@@ -1049,11 +1060,11 @@ export function AtlasDashboard({ user, onLogout }: Props) {
                     onImportSatellite={importSatelliteEvidence}
                   />
                 ) : activeTab === "verification" ? (
-                  <VerificationWorkspace cycle={assuranceCycle} onVerify={verifyCycle} />
+                  <div className="space-y-5"><VerificationWorkspace cycle={assuranceCycle} onVerify={verifyCycle} /><ReverificationAction cycle={assuranceCycle} onVerify={verifyCycle} /><CycleClosureControl cycle={assuranceCycle} role={user.role} onClose={closeCycle} /><CanonicalReportActions cycle={assuranceCycle} role={user.role} onGenerate={generateReport} /></div>
                 ) : activeTab === "finding" ? (
                   <FindingWorkspace cycle={assuranceCycle} />
                 ) : activeTab === "decision" ? (
-                  <DecisionWorkspace cycle={assuranceCycle} role={user.role} onDecision={decideFinding} />
+                  <div className="space-y-5"><DecisionWorkspace cycle={assuranceCycle} role={user.role} onDecision={decideFinding} /><CanonicalReportActions cycle={assuranceCycle} role={user.role} onGenerate={generateReport} /></div>
                 ) : activeTab === "journey" ? (
                   <ProjectJourneyView
                     events={journeyEvents}
@@ -2143,8 +2154,29 @@ function VerificationWorkspace({ cycle, onVerify }: { cycle: AtlasAssuranceCycle
   const [error, setError] = useState<string | null>(null);
   if (!cycle?.claim) return <UnavailableWorkspace title="Verification unavailable" message="A contractor claim is required before verification." />;
   const verification = cycle.verification;
+  const corroboration = cycle.corroboration;
   const run = async () => { setRunning(true); setError(null); try { await onVerify(); } catch (err: unknown) { setError(err instanceof Error ? err.message : "Verification failed"); } finally { setRunning(false); } };
-  return <div className="space-y-5"><WorkspaceHeading title="Verification" subtitle="Deterministic comparison of claim and structured observations" /><section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6"><div className="grid grid-cols-2 md:grid-cols-4 gap-3"><EvidenceMetric label="Baseline" value={`${cycle.baseline_progress_pct}%`} /><EvidenceMetric label="Claim" value={`${cycle.claim.claimed_progress_pct}%`} /><EvidenceMetric label="Observed" value={verification?.observed_progress_pct != null ? `${verification.observed_progress_pct}%` : null} /><EvidenceMetric label="Difference" value={verification?.variance_pct != null ? `${verification.variance_pct} points` : null} /></div>{verification ? <div className="mt-4"><p className="text-sm font-bold">{verification.status}</p><p className="text-xs text-[color:var(--muted)] mt-1">{verification.summary}</p></div> : <button onClick={() => void run()} disabled={running} className="mt-5 px-5 py-2.5 bg-[color:var(--primary)] text-black rounded-xl text-xs font-bold disabled:opacity-50">{running ? "Verifying…" : "Run Verification"}</button>}{error && <p className="mt-3 text-xs text-red-400">{error}</p>}</section><section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5"><h3 className="text-xs font-bold uppercase tracking-wider">Evidence Sufficiency</h3><div className="mt-3 space-y-2 text-xs"><SourceStatus label="Contractor claim" available /><SourceStatus label="Field progress observation" available={Boolean(cycle.evidence?.some((item) => item.evidence_type === "FIELD_PROGRESS"))} /><SourceStatus label="Satellite observation" available={Boolean(cycle.evidence?.some((item) => item.evidence_type === "SATELLITE_OBSERVATION"))} /><SourceStatus label="Safety evidence" available={Boolean(cycle.evidence?.some((item) => item.evidence_type === "SAFETY_PHOTO"))} /></div></section></div>;
+  return <div className="space-y-5"><WorkspaceHeading title="Verification" subtitle="Deterministic comparison of claim and structured observations" /><section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6"><div className="grid grid-cols-2 md:grid-cols-4 gap-3"><EvidenceMetric label="Baseline" value={`${cycle.baseline_progress_pct}%`} /><EvidenceMetric label="Claim" value={`${cycle.claim.claimed_progress_pct}%`} /><EvidenceMetric label="Observed" value={verification?.observed_progress_pct != null ? `${verification.observed_progress_pct}%` : null} /><EvidenceMetric label="Difference" value={verification?.variance_pct != null ? `${verification.variance_pct} points` : null} /></div>{verification ? <div className="mt-4"><p className="text-sm font-bold">{verification.status}</p><p className="text-xs text-[color:var(--muted)] mt-1">{verification.summary}</p></div> : <button onClick={() => void run()} disabled={running} className="mt-5 px-5 py-2.5 bg-[color:var(--primary)] text-black rounded-xl text-xs font-bold disabled:opacity-50">{running ? "Verifying…" : "Run Verification"}</button>}{error && <p className="mt-3 text-xs text-red-400">{error}</p>}</section><section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5"><h3 className="text-xs font-bold uppercase tracking-wider">Evidence Sufficiency</h3><div className="mt-3 space-y-2 text-xs"><SourceStatus label="Contractor claim" available /><SourceStatus label="Field progress observation" available={Boolean(cycle.evidence?.some((item) => item.evidence_type === "FIELD_PROGRESS"))} /><SourceStatus label="Satellite observation" available={Boolean(cycle.evidence?.some((item) => item.evidence_type === "SATELLITE_OBSERVATION"))} /><SourceStatus label="Safety evidence" available={Boolean(cycle.evidence?.some((item) => item.evidence_type === "SAFETY_PHOTO"))} /></div></section>{corroboration && <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5"><div className="flex items-center justify-between"><h3 className="text-xs font-bold uppercase tracking-wider">Corroboration</h3><span className="px-2 py-1 rounded-lg border border-[color:var(--border)] text-[10px] font-bold">{corroboration.status}</span></div><p className="mt-3 text-xs text-[color:var(--muted)]">{corroboration.summary}</p><p className="mt-2 text-[10px] font-mono">Sources: {corroboration.source_types.join(", ") || "None"} · Confidence: {Math.round(corroboration.confidence * 100)}%</p></section>}</div>;
+}
+
+function ReverificationAction({ cycle, onVerify }: { cycle: AtlasAssuranceCycle | null; onVerify: () => Promise<void> }) {
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const requested = cycle?.findings?.some((finding) => finding.status === "EVIDENCE_REQUESTED");
+  if (!cycle || cycle.status !== "EVIDENCE_ADDED" || !requested || !cycle.verification) return null;
+  const run = async () => { setLoading(true); setError(null); try { await onVerify(); } catch (err: unknown) { setError(err instanceof Error ? err.message : "Re-verification failed"); } finally { setLoading(false); } };
+  return <section className="rounded-2xl border border-[color:var(--primary)]/30 bg-[color:var(--primary)]/5 p-5"><h3 className="text-xs font-bold uppercase tracking-wider">Additional Evidence Received</h3><p className="text-xs text-[color:var(--muted)] mt-2">The Authority requested evidence and new evidence has been added. Re-run verification to update the current result and finding.</p><button onClick={() => void run()} disabled={loading} className="mt-3 px-4 py-2.5 bg-[color:var(--primary)] text-black rounded-xl text-xs font-bold disabled:opacity-50">{loading ? "Re-verifying…" : "Re-run Verification"}</button>{error && <p className="mt-2 text-xs text-red-400">{error}</p>}</section>;
+}
+
+function CycleClosureControl({ cycle, role, onClose }: { cycle: AtlasAssuranceCycle | null; role: string; onClose: (reason: string) => Promise<void> }) {
+  const [reason, setReason] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!cycle?.verification || cycle.status === "CLOSED" || role !== "AUTHORITY") return null;
+  const terminal = new Set(["CLOSED", "INCONCLUSIVE", "OVERRIDDEN", "RESOLVED"]);
+  if (cycle.findings?.some((finding) => !terminal.has(finding.status))) return null;
+  const submit = async (event: React.FormEvent) => { event.preventDefault(); setLoading(true); setError(null); try { await onClose(reason); setReason(""); } catch (err: unknown) { setError(err instanceof Error ? err.message : "Cycle closure failed"); } finally { setLoading(false); } };
+  return <form onSubmit={submit} className="rounded-2xl border border-green-500/30 bg-green-500/5 p-5"><h3 className="text-xs font-bold uppercase tracking-wider text-green-400">Close Assurance Cycle</h3><p className="text-xs text-[color:var(--muted)] mt-2">This verification has no unresolved finding. Record the Authority closure reason to complete the cycle.</p><textarea required rows={2} value={reason} onChange={(event) => setReason(event.target.value)} className="mt-3 w-full px-3 py-2 bg-[color:var(--surface-2)] border border-[color:var(--border)] rounded-lg text-xs" />{error && <p className="mt-2 text-xs text-red-400">{error}</p>}<button disabled={loading} className="mt-3 px-4 py-2.5 bg-green-600 text-white rounded-xl text-xs font-bold disabled:opacity-50">{loading ? "Closing…" : "Close Cycle"}</button></form>;
 }
 
 function FindingWorkspace({ cycle }: { cycle: AtlasAssuranceCycle | null }) {
@@ -2162,6 +2194,14 @@ function DecisionWorkspace({ cycle, role, onDecision }: { cycle: AtlasAssuranceC
   if (!finding) return <UnavailableWorkspace title="Decision unavailable" message="A persisted assurance finding is required before authority action." />;
   const submit = async (event: React.FormEvent) => { event.preventDefault(); setSubmitting(true); setError(null); try { await onDecision(finding.id, decision, reason); setReason(""); } catch (err: unknown) { setError(err instanceof Error ? err.message : "Decision failed"); } finally { setSubmitting(false); } };
   return <div className="space-y-5"><WorkspaceHeading title="Human Decision" subtitle="Authority disposition of the assurance finding" /><section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6"><p className="text-[10px] uppercase font-bold text-[color:var(--muted)]">Assurance Finding</p><h2 className="text-lg font-bold mt-1">{finding.title}</h2><p className="text-xs text-[color:var(--muted)] mt-2">{finding.summary}</p></section>{role === "AUTHORITY" && <form onSubmit={submit} className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6 space-y-4"><div className="space-y-1.5"><label className="text-[10px] font-bold uppercase text-[color:var(--muted)]">Action</label><select value={decision} onChange={(event) => setDecision(event.target.value)} className="w-full px-3 py-2 bg-[color:var(--surface-2)] border border-[color:var(--border)] rounded-lg text-xs"><option value="CONFIRM_CONCERN">Confirm Concern</option><option value="REQUEST_EVIDENCE">Request Evidence</option><option value="MARK_INCONCLUSIVE">Mark Inconclusive</option><option value="OVERRIDE">Override</option><option value="CLOSE">Close</option></select></div><div className="space-y-1.5"><label className="text-[10px] font-bold uppercase text-[color:var(--muted)]">Decision Reason</label><textarea required rows={3} value={reason} onChange={(event) => setReason(event.target.value)} className="w-full px-3 py-2 bg-[color:var(--surface-2)] border border-[color:var(--border)] rounded-lg text-xs" /></div>{error && <p className="text-xs text-red-400">{error}</p>}<button disabled={submitting} className="px-5 py-2.5 bg-[color:var(--primary)] text-black rounded-xl text-xs font-bold disabled:opacity-50">{submitting ? "Submitting…" : "Submit Decision"}</button></form>}<section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5"><h3 className="text-xs font-bold uppercase tracking-wider">Decision History</h3><div className="mt-3 space-y-2">{finding.decisions.length ? finding.decisions.map((item) => <div key={item.id} className="p-3 rounded-lg bg-[color:var(--surface-2)] border border-[color:var(--border)]"><p className="text-xs font-bold">{item.decision}</p><p className="text-[10px] text-[color:var(--muted)] mt-1">{item.actor} · {item.reason}</p></div>) : <p className="text-xs text-[color:var(--muted)]">No decision recorded.</p>}</div></section></div>;
+}
+
+function CanonicalReportActions({ cycle, role, onGenerate }: { cycle: AtlasAssuranceCycle | null; role: string; onGenerate: () => Promise<void> }) {
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!cycle || (!cycle.report && cycle.status !== "CLOSED")) return null;
+  const generate = async () => { setLoading(true); setError(null); try { await onGenerate(); } catch (err: unknown) { setError(err instanceof Error ? err.message : "Report generation failed"); } finally { setLoading(false); } };
+  return <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5"><h3 className="text-xs font-bold uppercase tracking-wider">Final Assurance Report</h3>{cycle.report ? <div className="mt-3 flex flex-wrap gap-2"><EvidenceLink href={cycle.report.html_url} label="View HTML Report" /><EvidenceLink href={cycle.report.json_url} label="Download JSON Report" /><span className="text-[10px] text-[color:var(--muted)] self-center">Generated {new Date(cycle.report.generated_at).toLocaleString()}</span></div> : role === "AUTHORITY" ? <button onClick={() => void generate()} disabled={loading} className="mt-3 px-4 py-2.5 bg-[color:var(--primary)] text-black rounded-xl text-xs font-bold disabled:opacity-50">{loading ? "Generating…" : "Generate Final Report"}</button> : <p className="mt-3 text-xs text-[color:var(--muted)]">Awaiting Authority report generation.</p>}{error && <p className="mt-2 text-xs text-red-400">{error}</p>}</section>;
 }
 
 function WorkspaceHeading({ title, subtitle }: { title: string; subtitle: string }) {
@@ -2189,6 +2229,12 @@ function CanonicalEvidenceSubmission({ cycle, role, satelliteAvailable, onAddEvi
   return <section className="rounded-2xl border border-[color:var(--primary)]/20 bg-[color:var(--surface)] p-5"><div className="flex items-center justify-between gap-3"><div><h3 className="text-xs font-bold uppercase tracking-wider">Add Evidence</h3><p className="text-[10px] text-[color:var(--muted)] mt-1">Assurance Cycle {String(cycle.sequence_number).padStart(2, "0")}</p></div>{satelliteAvailable && ["INSPECTOR", "AUTHORITY"].includes(role) && !cycle.evidence?.some((item) => item.evidence_type === "SATELLITE_OBSERVATION") && <button type="button" onClick={() => void importSatellite()} disabled={submitting} className="px-3 py-2 rounded-lg border border-[color:var(--primary)]/30 text-[10px] font-bold text-[color:var(--primary)] disabled:opacity-50">Import Satellite Observation</button>}</div><form onSubmit={submit} className="mt-4 space-y-3"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><div className="space-y-1.5"><label className="text-[10px] font-bold uppercase text-[color:var(--muted)]">Evidence Type</label><select value={type} onChange={(event) => setType(event.target.value)} className="w-full px-3 py-2 bg-[color:var(--surface-2)] border border-[color:var(--border)] rounded-lg text-xs">{allowedTypes.map((item) => <option key={item} value={item}>{item.replace(/_/g, " ")}</option>)}</select></div>{type === "FIELD_PROGRESS" && <Field label="Observed Progress %" type="number" value={observed} onChange={setObserved} required />}</div><Field label="Description" value={description} onChange={setDescription} /><input type="file" required onChange={(event) => setFile(event.target.files?.[0] || null)} className="block w-full text-xs text-[color:var(--muted)] file:mr-3 file:px-3 file:py-2 file:rounded-lg file:border-0 file:bg-[color:var(--primary)] file:text-black file:font-bold" />{error && <p className="text-xs text-red-400">{error}</p>}<button disabled={submitting || !file} className="px-4 py-2.5 bg-[color:var(--primary)] text-black rounded-xl text-xs font-bold disabled:opacity-50">{submitting ? "Submitting…" : "Submit Evidence"}</button></form></section>;
 }
 
+function CanonicalEvidenceItem({ item }: { item: AtlasEvidenceArtifact }) {
+  const ppe = recordValue(item.observation.ppe);
+  const forensics = recordValue(item.observation.forensics);
+  return <div className="p-3 rounded-xl border border-[color:var(--border)] bg-[color:var(--surface-2)]"><div className="flex items-center justify-between gap-3"><div><p className="text-xs font-bold">{item.evidence_type.replace(/_/g, " ")}</p><p className="text-[10px] text-[color:var(--muted)] mt-1">{item.submitted_by} · {new Date(item.created_at).toLocaleString()}</p></div><div className="text-right">{item.observed_progress_pct != null && <p className="text-xs font-mono font-bold">{item.observed_progress_pct}% observed</p>}<p className="text-[9px] font-mono text-[color:var(--muted)]">{item.analysis_status} · {item.integrity_status}</p></div></div>{item.description && <p className="text-[10px] mt-2">{item.description}</p>}{ppe.analysis_type && <div className="mt-2 p-2 rounded-lg border border-[color:var(--border)]"><p className="text-[10px] font-bold">PPE: {displayValue(ppe.severity)} · {displayValue(ppe.violation_detected ? "Violation detected" : "Clear")}</p><p className="text-[9px] text-[color:var(--muted)] mt-1">{arrayValue(ppe.violations).map(displayValue).join(", ") || "No PPE violations"}</p>{ppe.annotated_image_url && <EvidenceLink href={ppe.annotated_image_url} label="View PPE Analysis" />}</div>}{forensics.analysis_type && <div className="mt-2 p-2 rounded-lg border border-[color:var(--border)]"><p className="text-[10px] font-bold">Integrity: {item.integrity_status}</p><p className="text-[9px] text-[color:var(--muted)] mt-1">Tampering score: {displayValue(forensics.tampering_score)}</p>{forensics.ela_image_url && <EvidenceLink href={forensics.ela_image_url} label="View ELA" />}</div>}{item.analysis_error && <p className="mt-2 text-[10px] text-red-400">{item.analysis_error}</p>}{item.file_url && <div className="mt-2"><EvidenceLink href={item.file_url} label="View Evidence" /></div>}</div>;
+}
+
 function EvidenceWorkspace({
   summary,
   cycle,
@@ -2206,7 +2252,7 @@ function EvidenceWorkspace({
   error: string | null;
   onRefresh: () => void;
   onAddEvidence: (fields: { evidence_type: string; description?: string; observed_progress_pct?: number; file: File }) => Promise<void>;
-  onImportSatellite: () => Promise<void>;
+  onImportSatellite: (refresh?: boolean) => Promise<void>;
 }) {
   if (loading) {
     return <div className="p-8 text-xs text-[color:var(--muted)] flex items-center justify-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Loading project evidence…</div>;
@@ -2221,9 +2267,6 @@ function EvidenceWorkspace({
   const modules = summary.modules;
   const claim = recordData(modules.progress_claim);
   const canonicalClaim = cycle?.claim;
-  const satellite = recordData(modules.satellite);
-  const safety = recordData(modules.ppe_safety);
-  const forensics = recordData(modules.forensics);
   const cycleModule: AtlasEvidenceModule | undefined = cycle ? {
     state: "AVAILABLE",
     message: "Canonical execution assurance cycle is active for this project.",
@@ -2238,7 +2281,6 @@ function EvidenceWorkspace({
   } : modules.progress_claim;
 
   return (
-    <GovernanceEventsProvider>
     <div className="space-y-5">
       <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5">
         <div className="flex items-start justify-between gap-4">
@@ -2248,9 +2290,9 @@ function EvidenceWorkspace({
         <p className="mt-3 text-xs text-[color:var(--muted)]">Canonical cycle evidence is persisted below. Legacy satellite, PPE, forensic and NCRI outputs are shown only when an existing backend artifact matches this project ID.</p>
       </section>
 
-      {cycle && <CanonicalEvidenceSubmission cycle={cycle} role={role} satelliteAvailable={modules.satellite?.state === "AVAILABLE"} onAddEvidence={onAddEvidence} onImportSatellite={onImportSatellite} />}
+      {cycle && <CanonicalEvidenceSubmission cycle={cycle} role={role} satelliteAvailable onAddEvidence={onAddEvidence} onImportSatellite={onImportSatellite} />}
 
-      {cycle?.evidence && cycle.evidence.length > 0 && <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5"><h3 className="text-xs font-bold uppercase tracking-wider">Current Cycle Evidence</h3><div className="mt-3 space-y-2">{cycle.evidence.map((item) => <div key={item.id} className="p-3 rounded-xl border border-[color:var(--border)] bg-[color:var(--surface-2)]"><div className="flex items-center justify-between gap-3"><div><p className="text-xs font-bold">{item.evidence_type.replace(/_/g, " ")}</p><p className="text-[10px] text-[color:var(--muted)] mt-1">{item.submitted_by} · {new Date(item.created_at).toLocaleString()}</p></div>{item.observed_progress_pct != null && <span className="text-xs font-mono font-bold">{item.observed_progress_pct}% observed</span>}</div>{item.description && <p className="text-[10px] mt-2">{item.description}</p>}{item.file_url && <EvidenceLink href={item.file_url} label="View Evidence" />}</div>)}</div></section>}
+      {cycle?.evidence && cycle.evidence.length > 0 && <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5"><h3 className="text-xs font-bold uppercase tracking-wider">Current Cycle Evidence</h3><div className="mt-3 space-y-2">{cycle.evidence.map((item) => <CanonicalEvidenceItem key={item.id} item={item} />)}</div></section>}
 
       <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] overflow-hidden">
         <EvidenceSectionHeader title="Current Assurance Context" module={cycleModule} />
@@ -2271,29 +2313,10 @@ function EvidenceWorkspace({
       </section>
 
       <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] overflow-hidden">
-        <EvidenceSectionHeader title="Safety Evidence" module={modules.ppe_safety} />
-        <div className="p-5">{modules.ppe_safety?.state === "NOT_LINKED" ? <UnavailableEvidence module={modules.ppe_safety} /> : <><SiteGuard key={summary.project.id} projectId={summary.project.id} />{modules.ppe_safety?.state === "AVAILABLE" && <div className="mt-4 pt-4 border-t border-[color:var(--border)]"><p className="text-[10px] uppercase font-bold text-[color:var(--muted)] mb-2">Persisted safety findings</p><ViolationList values={arrayValue(safety.violations)} /></div>}</>}</div>
-      </section>
-
-      <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] overflow-hidden">
-        <EvidenceSectionHeader title="Image Integrity" module={modules.forensics} />
-        <div className="p-5">{modules.forensics?.state === "NOT_LINKED" ? <UnavailableEvidence module={modules.forensics} /> : <><TruthLens key={summary.project.id} projectId={summary.project.id} />{modules.forensics?.state === "AVAILABLE" && <div className="mt-4 pt-4 border-t border-[color:var(--border)]"><p className="text-[10px] uppercase font-bold text-[color:var(--muted)] mb-2">Persisted integrity findings</p><ViolationList values={arrayValue(forensics.violations)} /></div>}</>}</div>
-      </section>
-
-      <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] overflow-hidden">
-        <EvidenceSectionHeader title="Satellite Verification" module={modules.satellite} />
-        <div className="p-5">
-          {modules.satellite?.state === "NOT_LINKED" ? <UnavailableEvidence module={modules.satellite} /> : <SatelliteView key={summary.project.id} projectId={summary.project.id} />}
-          {modules.satellite?.state === "AVAILABLE" && <div className="mt-4 pt-4 border-t border-[color:var(--border)] space-y-3"><div className="grid grid-cols-2 md:grid-cols-4 gap-2"><EvidenceMetric label="Status" value={satellite.status} /><EvidenceMetric label="Claimed" value={satellite.reported_progress_pct != null ? `${satellite.reported_progress_pct}%` : null} /><EvidenceMetric label="Observed" value={satellite.satellite_actual_pct != null ? `${satellite.satellite_actual_pct}%` : null} /><EvidenceMetric label="Variance" value={satellite.discrepancy_pct != null ? `${satellite.discrepancy_pct}%` : null} /></div>{satellite.evidence != null && <p className="text-[10px] text-[color:var(--muted)] leading-relaxed">{displayValue(satellite.evidence)}</p>}<EvidenceLinks images={recordValue(satellite.images)} /></div>}
-        </div>
-      </section>
-
-      <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] overflow-hidden">
         <EvidenceSectionHeader title="Contractor Risk Evidence" module={modules.ncri} />
         <div className="p-5">{modules.ncri?.state === "AVAILABLE" ? <div className="grid grid-cols-2 gap-2"><EvidenceMetric label="NCRI score" value={recordData(modules.ncri).ncri_score} /><EvidenceMetric label="Eligibility" value={recordValue(recordData(modules.ncri).eligibility).label || recordValue(recordData(modules.ncri).eligibility).tier} /></div> : <UnavailableEvidence module={modules.ncri} />}</div>
       </section>
     </div>
-    </GovernanceEventsProvider>
   );
 }
 
@@ -2325,17 +2348,14 @@ function EvidenceLink({ href, label }: { href: unknown; label: string }) {
   return url ? <a href={url} target="_blank" rel="noreferrer" className="px-2.5 py-1.5 rounded-lg border border-[color:var(--primary)]/30 bg-[color:var(--primary)]/5 text-[10px] font-bold text-[color:var(--primary)] hover:bg-[color:var(--primary)]/10 capitalize">{label}</a> : null;
 }
 
-function ViolationList({ values }: { values: unknown[] }) {
-  if (!values.length) return <p className="text-[10px] text-[color:var(--muted)]">No persisted violation records.</p>;
-  return <div className="space-y-2">{values.map((value, index) => { const record = recordValue(value); return <div key={index} className="p-2.5 rounded-lg bg-[color:var(--surface-2)] border border-[color:var(--border)]"><p className="text-[10px] font-bold">{displayValue(record.type || record.violation_type || `Record ${index + 1}`)}</p>{(record.description != null) && <p className="text-[10px] text-[color:var(--muted)] mt-1">{displayValue(record.description)}</p>}</div>; })}</div>;
-}
+type DisplayValue = string | number | boolean | null | undefined;
 
-function recordData(module?: AtlasEvidenceModule): Record<string, unknown> {
+function recordData(module?: AtlasEvidenceModule): Record<string, DisplayValue> {
   return recordValue(module?.data);
 }
 
-function recordValue(value: unknown): Record<string, unknown> {
-  return value != null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+function recordValue(value: unknown): Record<string, DisplayValue> {
+  return value != null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, DisplayValue> : {};
 }
 
 function arrayValue(value: unknown): unknown[] {

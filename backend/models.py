@@ -109,6 +109,8 @@ class Project(Base):
     verification_results = relationship("VerificationResult", back_populates="project", cascade="all, delete-orphan")
     assurance_findings = relationship("AssuranceFinding", back_populates="project", cascade="all, delete-orphan")
     governance_decisions = relationship("GovernanceDecision", back_populates="project", cascade="all, delete-orphan")
+    corroboration_results = relationship("CorroborationResult", back_populates="project", cascade="all, delete-orphan")
+    assurance_reports = relationship("AssuranceReport", back_populates="project", cascade="all, delete-orphan")
 
     __table_args__ = (
         Index("idx_projects_type", "project_type"),
@@ -248,7 +250,7 @@ class AuditLog(Base):
     action = Column(String(100), nullable=False, index=True)
     timestamp = Column(
         DateTime,
-        default=lambda: datetime.datetime.now(datetime.UTC).replace(tzinfo=None),
+        default=lambda: datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None),
         nullable=False,
         index=True,
     )
@@ -315,6 +317,8 @@ class AssuranceCycle(Base):
     verifications = relationship("VerificationResult", back_populates="cycle", cascade="all, delete-orphan")
     findings = relationship("AssuranceFinding", back_populates="cycle", cascade="all, delete-orphan")
     decisions = relationship("GovernanceDecision", back_populates="cycle", cascade="all, delete-orphan")
+    corroborations = relationship("CorroborationResult", back_populates="cycle", cascade="all, delete-orphan")
+    reports = relationship("AssuranceReport", back_populates="cycle", cascade="all, delete-orphan")
 
     __table_args__ = (
         UniqueConstraint("project_id", "sequence_number", name="uq_assurance_cycle_project_sequence"),
@@ -367,6 +371,14 @@ class EvidenceArtifact(Base):
     captured_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
     metadata_json = Column(JSON, default=dict, nullable=False)
+    source = Column(String(50), nullable=True)
+    location = Column(JSON, nullable=True)
+    observation = Column(JSON, default=dict, nullable=False)
+    confidence = Column(Float, nullable=True)
+    integrity_status = Column(String(50), default="NOT_ASSESSED", nullable=False)
+    provenance = Column(JSON, default=dict, nullable=False)
+    analysis_status = Column(String(50), default="PENDING", nullable=False)
+    analysis_error = Column(Text, nullable=True)
 
     project = relationship("Project", back_populates="evidence_artifacts")
     cycle = relationship("AssuranceCycle", back_populates="evidence")
@@ -399,6 +411,7 @@ class VerificationResult(Base):
     cycle = relationship("AssuranceCycle", back_populates="verifications")
     claim = relationship("ProgressClaim", back_populates="verifications")
     finding = relationship("AssuranceFinding", back_populates="verification", uselist=False)
+    corroboration = relationship("CorroborationResult", back_populates="verification", uselist=False)
 
 
 class AssuranceFinding(Base):
@@ -443,3 +456,37 @@ class GovernanceDecision(Base):
     cycle = relationship("AssuranceCycle", back_populates="decisions")
     finding = relationship("AssuranceFinding", back_populates="decisions")
     actor = relationship("User")
+
+
+class CorroborationResult(Base):
+    __tablename__ = "corroboration_results"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    project_id = Column(String(50), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    cycle_id = Column(String(36), ForeignKey("assurance_cycles.id", ondelete="CASCADE"), nullable=False, index=True)
+    verification_id = Column(String(36), ForeignKey("verification_results.id", ondelete="CASCADE"), nullable=False, unique=True)
+    status = Column(String(50), nullable=False, index=True)
+    source_evidence_ids = Column(JSON, default=list, nullable=False)
+    source_types = Column(JSON, default=list, nullable=False)
+    confidence = Column(Float, nullable=False)
+    summary = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
+
+    project = relationship("Project", back_populates="corroboration_results")
+    cycle = relationship("AssuranceCycle", back_populates="corroborations")
+    verification = relationship("VerificationResult", back_populates="corroboration")
+
+
+class AssuranceReport(Base):
+    __tablename__ = "assurance_reports"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    project_id = Column(String(50), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    cycle_id = Column(String(36), ForeignKey("assurance_cycles.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
+    report_data = Column(JSON, nullable=False)
+    generated_by_user_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    generated_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
+
+    project = relationship("Project", back_populates="assurance_reports")
+    cycle = relationship("AssuranceCycle", back_populates="reports")
+    generated_by = relationship("User")

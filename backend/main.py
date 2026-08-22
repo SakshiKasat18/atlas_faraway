@@ -21,7 +21,6 @@ load_dotenv()
 BACKEND_DIR = Path(__file__).parent
 STATIC_DIR = BACKEND_DIR / "static"
 SAT_CACHE_DIR = BACKEND_DIR / "satellite_cache"
-PPE_WEIGHTS = BACKEND_DIR / "models" / "Hexmon-yolov8m-ppe.pt"
 LEDGER_PATH = SAT_CACHE_DIR / "audit_ledgers.json"
 
 import pytesseract
@@ -31,7 +30,6 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pdf2image import convert_from_path
-from ultralytics import YOLO
 
 from agent import agent
 from dpr_extractor import extract_reported_progress
@@ -56,6 +54,7 @@ from satellite import (
     save_dpr_record,
 )
 from indian_heuristics import verify_hardhat
+from ppe_analysis import get_ppe_model
 from bidding_engine import (
     create_tender,
     list_tenders,
@@ -127,7 +126,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-PPE_MODEL = YOLO(str(PPE_WEIGHTS))
+PPE_MODEL = get_ppe_model()
 
 # Seed bidding demo data on startup (no-op if already seeded)
 seed_demo_data()

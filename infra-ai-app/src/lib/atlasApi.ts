@@ -340,6 +340,14 @@ export type AtlasEvidenceArtifact = {
   captured_at: string | null;
   created_at: string;
   metadata: Record<string, unknown>;
+  source: string | null;
+  location: Record<string, unknown> | null;
+  observation: Record<string, unknown>;
+  confidence: number | null;
+  integrity_status: string;
+  provenance: Record<string, unknown>;
+  analysis_status: string;
+  analysis_error: string | null;
 };
 
 export type AtlasVerificationResult = {
@@ -383,6 +391,18 @@ export type AtlasAssuranceFinding = {
   }>;
 };
 
+export type AtlasCorroborationResult = {
+  id: string;
+  cycle_id: string;
+  verification_id: string;
+  status: "INSUFFICIENT_EVIDENCE" | "REVIEW_REQUIRED" | "CORROBORATED_CONCERN" | "CLEAR" | "INCONCLUSIVE";
+  source_evidence_ids: string[];
+  source_types: string[];
+  confidence: number;
+  summary: string;
+  created_at: string;
+};
+
 export type AtlasAssuranceCycle = {
   id: string;
   project_id: string;
@@ -398,7 +418,14 @@ export type AtlasAssuranceCycle = {
   claim?: AtlasProgressClaim | null;
   evidence?: AtlasEvidenceArtifact[];
   verification?: AtlasVerificationResult | null;
+  corroboration?: AtlasCorroborationResult | null;
   findings?: AtlasAssuranceFinding[];
+  report?: {
+    id: string;
+    generated_at: string;
+    json_url: string;
+    html_url: string;
+  } | null;
 };
 
 // ── Auth API ──────────────────────────────────────────────────────────────────
@@ -526,12 +553,20 @@ export async function atlasAddEvidence(cycleId: string, fields: {
   return r.json();
 }
 
-export async function atlasImportSatelliteEvidence(cycleId: string): Promise<AtlasEvidenceArtifact> {
-  return atlasPost<AtlasEvidenceArtifact>(`/assurance-cycles/${encodeURIComponent(cycleId)}/evidence/satellite`, {});
+export async function atlasImportSatelliteEvidence(cycleId: string, refresh = false): Promise<AtlasEvidenceArtifact> {
+  return atlasPost<AtlasEvidenceArtifact>(`/assurance-cycles/${encodeURIComponent(cycleId)}/evidence/satellite?refresh=${refresh}`, {});
 }
 
-export async function atlasVerifyAssuranceCycle(cycleId: string): Promise<{ verification: AtlasVerificationResult; finding: AtlasAssuranceFinding | null }> {
+export async function atlasVerifyAssuranceCycle(cycleId: string): Promise<{ verification: AtlasVerificationResult; corroboration: AtlasCorroborationResult; finding: AtlasAssuranceFinding | null }> {
   return atlasPost(`/assurance-cycles/${encodeURIComponent(cycleId)}/verify`, {});
+}
+
+export async function atlasGenerateAssuranceReport(cycleId: string): Promise<{ id: string; generated_at: string; json_url: string; html_url: string }> {
+  return atlasPost(`/assurance-cycles/${encodeURIComponent(cycleId)}/report`, {});
+}
+
+export async function atlasCloseAssuranceCycle(cycleId: string, reason: string): Promise<AtlasAssuranceCycle> {
+  return atlasPost<AtlasAssuranceCycle>(`/assurance-cycles/${encodeURIComponent(cycleId)}/close`, { reason });
 }
 
 export async function atlasDecideFinding(findingId: string, decision: string, reason: string): Promise<{

@@ -17,27 +17,30 @@ from typing import Any
 import policy_loader
 import digital_twin
 
-def generate_assurance_report(project_id: str, cycle_id: str) -> dict[str, Any]:
+def generate_assurance_report(
+    project_id: str,
+    cycle_id: str,
+    *,
+    project_record: dict[str, Any] | None = None,
+    target_cycle: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """
     Generate a structured, in-memory assurance report object for a given
     project and cycle ID. Operating entirely from the Digital Twin source of truth.
     """
     # 1. Fetch hydrated cycle from the Digital Twin
     # We raise ValueError if not found, to be handled by the API layer
-    projects = policy_loader.get_projects_registry()
-    if project_id not in projects:
-        raise ValueError(f"Unknown project_id: {project_id}")
-    
-    project_record = projects[project_id]
-    cycles = digital_twin.load_project_cycles(project_id)
-    target_cycle = None
-    for c in cycles:
-        if c.get("cycle_id") == cycle_id:
-            target_cycle = c
-            break
-            
-    if not target_cycle:
-        raise ValueError(f"Cycle {cycle_id} not found for project {project_id}")
+    if target_cycle is None:
+        projects = policy_loader.get_projects_registry()
+        if project_id not in projects:
+            raise ValueError(f"Unknown project_id: {project_id}")
+        project_record = projects[project_id]
+        cycles = digital_twin.load_project_cycles(project_id)
+        target_cycle = next((cycle for cycle in cycles if cycle.get("cycle_id") == cycle_id), None)
+        if not target_cycle:
+            raise ValueError(f"Cycle {cycle_id} not found for project {project_id}")
+    elif project_record is None:
+        raise ValueError("project_record is required for a supplied canonical cycle")
 
     # Generate timestamps and ID
     now_dt = datetime.datetime.utcnow()

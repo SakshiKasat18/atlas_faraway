@@ -550,8 +550,9 @@ def save_dpr_record(project_id, reported_pct, source, source_url=None, reported_
     return record
 
 
-def analyze_project(project_id, current_date=None, run_ml=False):
-    p = PROJECTS.get(project_id)
+def analyze_project(project_id, current_date=None, run_ml=False, project_config=None):
+    """Analyze a registry project or an explicitly supplied canonical SQL project configuration."""
+    p = project_config or PROJECTS.get(project_id)
     if not p:
         return {"error": f"Unknown project {project_id}"}
     if current_date is None:
@@ -749,8 +750,8 @@ def analyze_project(project_id, current_date=None, run_ml=False):
     result = {
         "id":                     project_id,
         "project":                p["name"],
-        "contractor":             p["contractor"],
-        "location":               p["location"],
+        "contractor":             p.get("contractor", ""),
+        "location":               p.get("location", []),
         "bbox":                   bbox,
         "baseline_date":          baseline.datetime.date().isoformat(),
         "current_date":           current.datetime.date().isoformat(),
