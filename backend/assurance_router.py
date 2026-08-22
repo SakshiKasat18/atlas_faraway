@@ -96,6 +96,19 @@ def _canonical_satellite_config(project: models.Project) -> dict:
     }
 
 
+def _scene_acquisition_datetime(value: Optional[str]) -> Optional[datetime.datetime]:
+    """Parse a provider scene date into captured_at, or None if unparseable."""
+    if not value:
+        return None
+    try:
+        return datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00")).replace(tzinfo=None)
+    except ValueError:
+        try:
+            return datetime.datetime.combine(datetime.date.fromisoformat(str(value)), datetime.time.min)
+        except ValueError:
+            return None
+
+
 def _evidence_url(item: models.EvidenceArtifact) -> Optional[str]:
     return storage.generate_access_url(item.storage_key) if item.storage_key else None
 
@@ -676,6 +689,10 @@ def import_satellite_evidence(
         evidence_type="SATELLITE_OBSERVATION",
         description=payload.get("evidence"),
         observed_progress_pct=float(payload["satellite_actual_pct"]),
+        # When the imagery was actually acquired — distinct from created_at,
+        # which is when Atlas ran the analysis. Left null if the provider did
+        # not report a scene date; never substituted with "now".
+        captured_at=_scene_acquisition_datetime(payload.get("current_date")),
         actor_type="SYSTEM",
         metadata_json={**payload, "observation_mode": observation_mode},
         source="SATELLITE",

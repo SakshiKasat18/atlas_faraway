@@ -70,10 +70,19 @@ def generate_assurance_report(
     risk_tier = unified_risk.get("tier", "PENDING REVIEW")
     
     gov_status_text_map = {
+        # Legacy digital-twin vocabulary
         "PENDING_REVIEW": "remain pending human review",
         "APPROVED": "have been formally approved by authorized human officers",
         "REINVESTIGATION_REQUESTED": "have resulted in a reinvestigation request",
-        "OVERRIDDEN": "have overridden the recommendation under executive discretion"
+        "OVERRIDDEN": "have overridden the recommendation under executive discretion",
+        # Canonical assurance-cycle vocabulary. Without these a closed cycle fell
+        # through to the default and the final report stated that governance
+        # actions "remain pending review" directly beneath a CLOSED status.
+        "OPEN": "remain pending human review",
+        "EVIDENCE_ADDED": "remain pending human review while evidence is collected",
+        "EVIDENCE_REQUIRED": "have resulted in a request for additional evidence",
+        "AWAITING_CLOSURE": "have been recorded and the cycle is awaiting formal closure",
+        "CLOSED": "were recorded by the authority and the assurance cycle was closed",
     }
     gov_status_desc = gov_status_text_map.get(gov_status, "remain pending review")
     

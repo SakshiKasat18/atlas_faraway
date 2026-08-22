@@ -559,7 +559,8 @@ def test_05_baseline_retrieval_and_extraction_audit():
     Retrieve the persisted baseline via API.
     Audit every extracted field: budget, timeline, BOQ, milestones, tech specs, clearances.
     """
-    r = client.get(f"/api/v1/dprs/{STATE['dpr_id']}/baseline")
+    # Reading a baseline now requires a session (previously unauthenticated).
+    r = client.get(f"/api/v1/dprs/{STATE['dpr_id']}/baseline", headers={"Authorization": f"Bearer {STATE['auth_token']}"})
     assert r.status_code == 200, f"Baseline retrieval failed: {r.text}"
     b = r.json()
     STATE["baseline"] = b
@@ -655,7 +656,7 @@ def test_05_baseline_retrieval_and_extraction_audit():
 
 def test_06_compliance_findings_audit():
     """Retrieve compliance findings and audit them against the rule corpus."""
-    r = client.get(f"/api/v1/dprs/{STATE['dpr_id']}/compliance-findings")
+    r = client.get(f"/api/v1/dprs/{STATE['dpr_id']}/compliance-findings", headers={"Authorization": f"Bearer {STATE['auth_token']}"})
     assert r.status_code == 200
     findings = r.json()
     STATE["compliance_findings"] = findings
@@ -847,7 +848,8 @@ def test_09_api_retrieval_matches_db():
     Retrieve baseline via API after approval and confirm
     is_approved=True matches the DB state.
     """
-    r = client.get(f"/api/v1/dprs/{STATE['dpr_id']}/baseline")
+    # Reading a baseline now requires a session (previously unauthenticated).
+    r = client.get(f"/api/v1/dprs/{STATE['dpr_id']}/baseline", headers={"Authorization": f"Bearer {STATE['auth_token']}"})
     assert r.status_code == 200
     b = r.json()
     assert b.get("is_approved") is True, f"Baseline is_approved should be True after approval, got {b.get('is_approved')}"

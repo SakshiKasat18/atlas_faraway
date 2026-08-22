@@ -37,8 +37,22 @@ if not JWT_SECRET:
 JWT_ALGORITHM = os.environ.get("JWT_ALGORITHM", "HS256")
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.environ.get("ACCESS_TOKEN_EXPIRE_MINUTES", "1440"))  # Default 24 hours
 
-# Secret token required to register or bootstrap as AUTHORITY/ADMIN during setup
-AUTHORITY_BOOTSTRAP_KEY = os.environ.get("AUTHORITY_BOOTSTRAP_KEY", "atlas-authority-bootstrap-secret-2026")
+# Secret token required to register or bootstrap as AUTHORITY/ADMIN during setup.
+#
+# Anyone holding this value can mint an AUTHORITY account — the role that
+# approves baselines and closes assurance cycles. It is guarded exactly like
+# JWT_SECRET: a checked-in default is fine for local work, but a production
+# deployment that never set it would be handing out privilege escalation to
+# anyone who has read this file.
+AUTHORITY_BOOTSTRAP_KEY = os.environ.get("AUTHORITY_BOOTSTRAP_KEY")
+
+if not AUTHORITY_BOOTSTRAP_KEY:
+    if ENV_MODE == "production":
+        raise RuntimeError(
+            "CRITICAL: AUTHORITY_BOOTSTRAP_KEY environment variable is missing in production! "
+            "It grants AUTHORITY registration and must not fall back to the shared default."
+        )
+    AUTHORITY_BOOTSTRAP_KEY = "atlas-authority-bootstrap-secret-2026"
 
 security = HTTPBearer(auto_error=True)
 

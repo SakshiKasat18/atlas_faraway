@@ -357,12 +357,12 @@ def create_project(
     return ProjectResponse.model_validate(project)
 
 @router.get("/projects", response_model=List[ProjectResponse])
-def list_projects_db(db: Session = Depends(get_db)):
+def list_projects_db(db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
     projects = db.query(models.Project).order_by(models.Project.created_at.desc()).all()
     return [ProjectResponse.model_validate(p) for p in projects]
 
 @router.get("/projects/{project_id}")
-def get_project_db(project_id: str, db: Session = Depends(get_db)):
+def get_project_db(project_id: str, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
     project = db.query(models.Project).filter(models.Project.id == project_id).first()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
@@ -552,7 +552,7 @@ async def upload_dpr_document(
     }
 
 @router.get("/projects/{project_id}/dprs")
-def list_project_dprs(project_id: str, db: Session = Depends(get_db)):
+def list_project_dprs(project_id: str, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
     dprs = db.query(models.DPRDocument).filter(models.DPRDocument.project_id == project_id).all()
     return [
         {
@@ -930,7 +930,7 @@ def process_and_ingest_dpr(
     }
 
 @router.get("/dprs/{dpr_id}/baseline")
-def get_dpr_baseline(dpr_id: str, db: Session = Depends(get_db)):
+def get_dpr_baseline(dpr_id: str, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
     baseline = db.query(models.ProjectBaseline).filter(
         models.ProjectBaseline.dpr_document_id == dpr_id
     ).order_by(models.ProjectBaseline.version_number.desc()).first()
@@ -1057,7 +1057,7 @@ def approve_dpr_baseline(
     }
 
 @router.get("/dprs/{dpr_id}/compliance-findings")
-def get_dpr_compliance_findings(dpr_id: str, db: Session = Depends(get_db)):
+def get_dpr_compliance_findings(dpr_id: str, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
     findings = db.query(models.ComplianceFinding).filter(models.ComplianceFinding.dpr_document_id == dpr_id).all()
     clearance_metadata = {item["rule_id"]: item for item in CLEARANCE_DEFS}
     return [

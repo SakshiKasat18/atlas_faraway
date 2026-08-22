@@ -91,8 +91,49 @@ import models
 
 app = FastAPI(title="Atlas Assurance Platform", version="2.0.0")
 
-# Initialize relational tables
-Base.metadata.create_all(bind=engine)
+# Initialize relational tables.
+#
+# create_all() only ever ADDS missing tables — it never alters an existing one.
+# That is convenient locally and dangerous in deployment: this database once
+# carried an evidence_artifacts table eight columns behind the model, and every
+# write to the new columns would have failed at runtime with no warning at
+# startup. Production should therefore run `alembic upgrade head` and set
+# ATLAS_DB_AUTO_CREATE=0, leaving the schema to the migration chain.
+_AUTO_CREATE = os.environ.get("ATLAS_DB_AUTO_CREATE", "1").strip().lower() not in {"0", "false", "no"}
+if _AUTO_CREATE:
+    Base.metadata.create_all(bind=engine)
+
+
+def _report_schema_provenance() -> None:
+    """Say plainly whether this schema came from migrations, and flag drift."""
+    import sqlalchemy as sa
+
+    try:
+        inspector = sa.inspect(engine)
+        if not inspector.has_table("alembic_version"):
+            print(
+                "[schema] WARNING: no alembic_version table — this database was created by "
+                "create_all(), not by migrations. Run `alembic upgrade head` before deploying."
+            )
+            return
+        with engine.connect() as conn:
+            stamped = [row[0] for row in conn.execute(sa.text("select version_num from alembic_version"))]
+        print(f"[schema] alembic revision: {', '.join(stamped) or 'none'}")
+
+        missing = [
+            f"{table}.{column.name}"
+            for table, meta in Base.metadata.tables.items()
+            if inspector.has_table(table)
+            for column in meta.columns
+            if column.name not in {c["name"] for c in inspector.get_columns(table)}
+        ]
+        if missing:
+            print(f"[schema] WARNING: columns present in models but absent from the database: {missing}")
+    except Exception as exc:  # diagnostics must never block startup
+        print(f"[schema] schema provenance check skipped: {exc}")
+
+
+_report_schema_provenance()
 
 # Seed demo accounts (idempotent — no-op if already seeded)
 _seed_db = SessionLocal()
@@ -111,12 +152,35 @@ SAT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 app.mount("/sat", StaticFiles(directory=str(SAT_CACHE_DIR)), name="satellite_static")
 
-# Environment-aware CORS configuration
-raw_cors = os.environ.get("CORS_ORIGINS", "*")
-if raw_cors.strip() == "*":
-    cors_origins = ["*"]
-else:
+# Environment-aware CORS configuration.
+#
+# Local development keeps the usual Next.js origins by default so nothing has
+# to be configured to run the app. Production must name its frontend origin:
+# a wildcard there would let any site call the API with a user's session, and
+# credentialed requests cannot use "*" anyway.
+ENVIRONMENT = os.environ.get("ENVIRONMENT", "development").lower()
+
+DEV_CORS_ORIGINS = [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:3001",
+    "http://127.0.0.1:3001",
+]
+
+raw_cors = os.environ.get("CORS_ORIGINS", "").strip()
+
+if raw_cors and raw_cors != "*":
     cors_origins = [origin.strip() for origin in raw_cors.split(",") if origin.strip()]
+elif ENVIRONMENT == "production":
+    raise RuntimeError(
+        "CRITICAL: CORS_ORIGINS must name the deployed frontend origin in production "
+        "(for example https://atlas.example.gov.in). A wildcard is refused because it "
+        "would allow any site to call this API with a signed-in user's session."
+    )
+else:
+    if raw_cors == "*":
+        print("[cors] WARNING: CORS_ORIGINS='*' is ignored outside production; using local development origins.")
+    cors_origins = DEV_CORS_ORIGINS
 
 app.add_middleware(
     CORSMiddleware,
