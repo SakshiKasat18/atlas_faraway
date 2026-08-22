@@ -86,10 +86,6 @@ def generate_assurance_report(
     }
     gov_status_desc = gov_status_text_map.get(gov_status, "remain pending review")
     
-    executive_narrative = (
-        f"Atlas identified corroborated concerns requiring human review. "
-        f"Unified risk was classified as {risk_tier}. Governance actions {gov_status_desc}."
-    )
 
     # Context Adjustments data
     original_budget_cr = context.get("original_budget_cr", dpr_analysis.get("budget_cr", 0.0))
@@ -173,6 +169,34 @@ def generate_assurance_report(
             monitoring_actions.append(r)
 
     # Assemble report schema object
+    # The opening sentence must match what corroboration actually concluded.
+    # It previously asserted "corroborated concerns" even when corroboration
+    # had returned INSUFFICIENT_EVIDENCE — the first line of the report
+    # contradicting its own findings section.
+    corroboration_status = ""
+    for entry in (ce_list or []):
+        if entry.get("rule_id") == "CANONICAL_CORROBORATION":
+            corroboration_status = str(entry.get("title") or "")
+            break
+    corroboration_lead = {
+        "CORROBORATED_CONCERN": "Atlas identified concerns corroborated by independent observations.",
+        "CLEAR": "Independent observations were consistent with the contractor's claim.",
+        "INSUFFICIENT_EVIDENCE": (
+            "Atlas could not corroborate the claim: fewer than two independent observation "
+            "sources were available."
+        ),
+        "INCONCLUSIVE": (
+            "Independent observations disagreed with each other, so the claim could not be "
+            "corroborated either way."
+        ),
+        "REVIEW_REQUIRED": "Atlas flagged a variance requiring human review.",
+    }.get(corroboration_status, "Atlas completed its assurance analysis of this cycle.")
+
+    executive_narrative = (
+        f"{corroboration_lead} "
+        f"Unified risk was classified as {risk_tier}. Governance actions {gov_status_desc}."
+    )
+
     report = {
         "report_metadata": {
             "report_id": report_id,
@@ -202,16 +226,25 @@ def generate_assurance_report(
             "investigations": dpr_analysis.get("investigations", []),
             "key_findings": dpr_analysis.get("findings", [])
         },
+        # An absent observation is reported as absent. Defaulting to
+        # "NORMAL" / "None" / 100% activity told the reader the site had been
+        # checked from orbit and found clean, when no satellite evidence
+        # existed at all — the report overstating the evidence behind it.
         "section_4_satellite_intelligence": {
-            "satellite_status": satellite.get("status", "NORMAL"),
-            "ghost_alerts": "Ghost Activity detected contradicting reported progress" if satellite.get("status") == "GHOST_ALERT" else "None",
+            "satellite_status": satellite.get("status", "NORMAL") if satellite else "NOT_AVAILABLE",
+            "ghost_alerts": (
+                "Ghost Activity detected contradicting reported progress"
+                if satellite.get("status") == "GHOST_ALERT"
+                else ("None" if satellite else "Not assessed — no satellite observation was recorded")
+            ),
+            "observation_available": bool(satellite),
             "progress_indicators": {
                 "reported_progress_pct": satellite.get("reported_progress_pct"),
                 "satellite_actual_pct": satellite.get("satellite_actual_pct"),
                 "discrepancy_pct": satellite.get("discrepancy_pct")
             },
             "construction_signals": {
-                "construction_activity_pct": satellite.get("construction_activity_pct", 100.0),
+                "construction_activity_pct": satellite.get("construction_activity_pct") if satellite else None,
                 "ml_change_detection": satellite.get("ml_change_detection")
             }
         },

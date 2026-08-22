@@ -55,6 +55,7 @@ import {
   atlasAddEvidence,
   atlasImportSatelliteEvidence,
   atlasVerifyAssuranceCycle,
+  type AtlasVerificationResult,
   atlasDecideFinding,
   atlasGenerateAssuranceReport,
   atlasOpenReport,
@@ -154,6 +155,7 @@ export function AtlasDashboard({ user, onLogout }: Props) {
   const [projectError, setProjectError] = useState<string | null>(null);
   const [deletingProject, setDeletingProject] = useState<AtlasProject | null>(null);
   const [projectDeleteLoading, setProjectDeleteLoading] = useState(false);
+  const [projectDeleteConfirm, setProjectDeleteConfirm] = useState("");
   const [projectDeleteError, setProjectDeleteError] = useState<string | null>(null);
 
   // State: DPRs
@@ -493,6 +495,7 @@ export function AtlasDashboard({ user, onLogout }: Props) {
       journeyAbortRef.current?.abort();
       evidenceAbortRef.current?.abort();
       setDeletingProject(null);
+      setProjectDeleteConfirm("");
       setSelectedProj(null);
       setSelectedDpr(null);
       setDprs([]);
@@ -1371,7 +1374,7 @@ export function AtlasDashboard({ user, onLogout }: Props) {
                 <Trash2 className="w-4 h-4 text-red-400" />
                 <h3 className="font-bold text-sm text-red-400">Permanently Delete Project</h3>
               </div>
-              <button onClick={() => { setDeletingProject(null); setProjectDeleteError(null); }} disabled={projectDeleteLoading}>
+              <button onClick={() => { setDeletingProject(null); setProjectDeleteError(null); setProjectDeleteConfirm(""); }} disabled={projectDeleteLoading}>
                 <X className="w-4 h-4 text-[color:var(--muted)]" />
               </button>
             </div>
@@ -1384,10 +1387,14 @@ export function AtlasDashboard({ user, onLogout }: Props) {
                 This will permanently delete the project and its associated DPRs, baselines, findings and audit-linked project records.
               </p>
               <p className="text-[color:var(--muted)]">This action is executed against the backend and cannot be undone.</p>
+              <div className="space-y-1.5">
+                <label className="text-[10px] font-bold uppercase tracking-wider text-[color:var(--muted)]">Type <span className="font-mono text-[color:var(--foreground)]">{deletingProject.name}</span> to confirm</label>
+                <input value={projectDeleteConfirm} onChange={(event) => setProjectDeleteConfirm(event.target.value)} placeholder={deletingProject.name} autoComplete="off" className="w-full px-3 py-2 bg-[color:var(--surface-2)] border border-[color:var(--border)] rounded-lg text-xs" />
+              </div>
               {projectDeleteError && <p className="p-2.5 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400">{projectDeleteError}</p>}
               <div className="flex gap-3 pt-2 border-t border-[color:var(--border)]">
-                <button onClick={() => { setDeletingProject(null); setProjectDeleteError(null); }} disabled={projectDeleteLoading} className="flex-1 px-4 py-2.5 border border-[color:var(--border)] rounded-xl font-semibold text-[color:var(--muted)] disabled:opacity-60">Cancel</button>
-                <button onClick={handleDeleteProject} disabled={projectDeleteLoading} className="flex-1 px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-xl font-bold flex items-center justify-center gap-2 disabled:opacity-60">
+                <button onClick={() => { setDeletingProject(null); setProjectDeleteError(null); setProjectDeleteConfirm(""); }} disabled={projectDeleteLoading} className="flex-1 px-4 py-2.5 border border-[color:var(--border)] rounded-xl font-semibold text-[color:var(--muted)] disabled:opacity-60">Cancel</button>
+                <button onClick={handleDeleteProject} disabled={projectDeleteLoading || projectDeleteConfirm.trim() !== deletingProject.name} className="flex-1 px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-xl font-bold flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed">
                   {projectDeleteLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
                   Confirm Permanent Delete
                 </button>
@@ -2234,6 +2241,49 @@ function ObservationBreakdown({ cycle }: { cycle: AtlasAssuranceCycle }) {
   </section>;
 }
 
+/**
+ * What a verification status means in plain words.
+ *
+ * "ALIGNED" is a tolerance verdict, not an equality claim. Shown bare next to
+ * "Claim 40% / Observed 31%" it invites an authority to read 40% = 31%, so the
+ * tolerance that produced the verdict is stated alongside it.
+ */
+function verificationVerdict(v: AtlasVerificationResult): { headline: string; explanation: string; tone: string } {
+  const variance = v.variance_pct != null ? Math.abs(v.variance_pct) : null;
+  const within = `Variance ${variance ?? "—"} percentage points against an allowed tolerance of ±${v.threshold_pct} points.`;
+  switch (v.status) {
+    case "ALIGNED":
+      return {
+        headline: "WITHIN TOLERANCE",
+        explanation: `${within} The claim is not identical to what was observed — it falls inside the configured tolerance.`,
+        tone: "text-green-400 border-green-500/30 bg-green-500/5",
+      };
+    case "REVIEW_REQUIRED":
+      return {
+        headline: "VARIANCE EXCEEDS TOLERANCE",
+        explanation: `${within} Referred for human review.`,
+        tone: "text-amber-400 border-amber-500/30 bg-amber-500/5",
+      };
+    case "INSUFFICIENT_EVIDENCE":
+      return {
+        headline: "INSUFFICIENT EVIDENCE",
+        explanation: "No structured field or satellite observation was available to compare against the claim.",
+        tone: "text-[color:var(--muted)] border-[color:var(--border)]",
+      };
+    default:
+      return { headline: v.status, explanation: v.summary, tone: "border-[color:var(--border)]" };
+  }
+}
+
+/** Corroboration outcomes, spelled out. "Completed" is not "succeeded". */
+const CORROBORATION_MEANING: Record<string, string> = {
+  CORROBORATED_CONCERN: "Two or more independent sources agree that the claim overstates progress.",
+  CLEAR: "Independent sources agree with the claim.",
+  INSUFFICIENT_EVIDENCE: "Fewer than two independent observation sources were available, so the claim could not be corroborated either way.",
+  INCONCLUSIVE: "The independent sources disagree with each other, so they cannot corroborate one another.",
+  REVIEW_REQUIRED: "A variance was found that requires human review.",
+};
+
 function VerificationWorkspace({ cycle, onVerify }: { cycle: AtlasAssuranceCycle | null; onVerify: () => Promise<void> }) {
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -2241,7 +2291,7 @@ function VerificationWorkspace({ cycle, onVerify }: { cycle: AtlasAssuranceCycle
   const verification = cycle.verification;
   const corroboration = cycle.corroboration;
   const run = async () => { setRunning(true); setError(null); try { await onVerify(); } catch (err: unknown) { setError(err instanceof Error ? err.message : "Verification failed"); } finally { setRunning(false); } };
-  return <div className="space-y-5"><WorkspaceHeading title="Verification" subtitle="Deterministic comparison of claim and structured observations" /><AssuranceChain cycle={cycle} /><section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6"><div className="grid grid-cols-2 md:grid-cols-4 gap-3"><EvidenceMetric label="Baseline" value={`${cycle.baseline_progress_pct}%`} /><EvidenceMetric label="Claim" value={`${cycle.claim.claimed_progress_pct}%`} /><EvidenceMetric label="Observed" value={verification?.observed_progress_pct != null ? `${verification.observed_progress_pct}%` : null} /><EvidenceMetric label="Difference" value={verification?.variance_pct != null ? `${verification.variance_pct} points` : null} /></div>{verification ? <div className="mt-4"><p className="text-sm font-bold">{verification.status}</p><p className="text-xs text-[color:var(--muted)] mt-1">{verification.summary}</p></div> : <button onClick={() => void run()} disabled={running} className="mt-5 px-5 py-2.5 bg-[color:var(--primary)] text-black rounded-xl text-xs font-bold disabled:opacity-50">{running ? "Verifying…" : "Run Verification"}</button>}{error && <p className="mt-3 text-xs text-red-400">{error}</p>}</section><section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5"><h3 className="text-xs font-bold uppercase tracking-wider">Evidence Sufficiency</h3><div className="mt-3 space-y-2 text-xs"><SourceStatus label="Contractor claim" available /><SourceStatus label="Field progress observation" available={Boolean(cycle.evidence?.some((item) => item.evidence_type === "FIELD_PROGRESS"))} /><SourceStatus label="Satellite observation" available={Boolean(cycle.evidence?.some((item) => item.evidence_type === "SATELLITE_OBSERVATION"))} /><SourceStatus label="Safety evidence" available={Boolean(cycle.evidence?.some((item) => item.evidence_type === "SAFETY_PHOTO"))} /></div></section><ObservationBreakdown cycle={cycle} />{corroboration && <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5"><div className="flex items-center justify-between"><h3 className="text-xs font-bold uppercase tracking-wider">Corroboration <AttributionTag actor="ATLAS" /></h3><span className="px-2 py-1 rounded-lg border border-[color:var(--border)] text-[10px] font-bold">{corroboration.status}</span></div><p className="mt-3 text-xs text-[color:var(--muted)]">{corroboration.summary}</p><p className="mt-2 text-[10px] font-mono">Sources: {corroboration.source_types.join(", ") || "None"} · Confidence: {Math.round(corroboration.confidence * 100)}%</p></section>}</div>;
+  return <div className="space-y-5"><WorkspaceHeading title="Verification" subtitle="Deterministic comparison of claim and structured observations" /><AssuranceChain cycle={cycle} /><section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6"><div className="grid grid-cols-2 md:grid-cols-4 gap-3"><EvidenceMetric label="Baseline" value={`${cycle.baseline_progress_pct}%`} /><EvidenceMetric label="Claim" value={`${cycle.claim.claimed_progress_pct}%`} /><EvidenceMetric label="Observed" value={verification?.observed_progress_pct != null ? `${verification.observed_progress_pct}%` : null} /><EvidenceMetric label="Difference" value={verification?.variance_pct != null ? `${verification.variance_pct} points` : null} /></div>{verification ? <div className="mt-4">{(() => { const verdict = verificationVerdict(verification); return <><div className="flex items-center gap-2 flex-wrap"><span className={`px-2 py-1 rounded-lg border text-xs font-bold ${verdict.tone}`}>{verdict.headline}</span><span className="text-[10px] font-mono text-[color:var(--muted)]">status: {verification.status}</span><AttributionTag actor="ATLAS" /></div><p className="text-xs text-[color:var(--muted)] mt-2">{verdict.explanation}</p><p className="text-xs text-[color:var(--muted)] mt-1">{verification.summary}</p></>; })()}</div> : <button onClick={() => void run()} disabled={running} className="mt-5 px-5 py-2.5 bg-[color:var(--primary)] text-black rounded-xl text-xs font-bold disabled:opacity-50">{running ? "Verifying…" : "Run Verification"}</button>}{error && <p className="mt-3 text-xs text-red-400">{error}</p>}</section><section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5"><h3 className="text-xs font-bold uppercase tracking-wider">Evidence Sufficiency</h3><div className="mt-3 space-y-2 text-xs"><SourceStatus label="Contractor claim" available /><SourceStatus label="Field progress observation" available={Boolean(cycle.evidence?.some((item) => item.evidence_type === "FIELD_PROGRESS"))} /><SourceStatus label="Satellite observation" available={Boolean(cycle.evidence?.some((item) => item.evidence_type === "SATELLITE_OBSERVATION"))} /><SourceStatus label="Safety evidence" available={Boolean(cycle.evidence?.some((item) => item.evidence_type === "SAFETY_PHOTO"))} /></div></section><ObservationBreakdown cycle={cycle} />{corroboration && <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5"><div className="flex items-center justify-between"><h3 className="text-xs font-bold uppercase tracking-wider">Corroboration <AttributionTag actor="ATLAS" /></h3><span className="px-2 py-1 rounded-lg border border-[color:var(--border)] text-[10px] font-bold">{corroboration.status}</span></div><p className="mt-3 text-xs">{CORROBORATION_MEANING[corroboration.status] || corroboration.summary}</p><p className="mt-2 text-xs text-[color:var(--muted)]">{corroboration.summary}</p><p className="mt-2 text-[10px] font-mono">Independent sources: {corroboration.source_types.join(", ") || "None"} · Confidence: {Math.round(corroboration.confidence * 100)}%</p></section>}</div>;
 }
 
 function ReverificationAction({ cycle, onVerify }: { cycle: AtlasAssuranceCycle | null; onVerify: () => Promise<void> }) {
@@ -2278,7 +2328,20 @@ function DecisionWorkspace({ cycle, role, onDecision }: { cycle: AtlasAssuranceC
   const [error, setError] = useState<string | null>(null);
   if (!finding) return <UnavailableWorkspace title="Decision unavailable" message="A persisted assurance finding is required before authority action." />;
   const submit = async (event: React.FormEvent) => { event.preventDefault(); setSubmitting(true); setError(null); try { await onDecision(finding.id, decision, reason); setReason(""); } catch (err: unknown) { setError(err instanceof Error ? err.message : "Decision failed"); } finally { setSubmitting(false); } };
-  return <div className="space-y-5"><WorkspaceHeading title="Human Decision" subtitle="Authority disposition of the assurance finding" /><section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6"><div className="flex items-center justify-between gap-3"><p className="text-[10px] uppercase font-bold text-[color:var(--muted)]">Assurance Finding</p><AttributionTag actor="ATLAS" /></div><h2 className="text-lg font-bold mt-1">{finding.title}</h2><p className="text-xs text-[color:var(--muted)] mt-2">{finding.summary}</p><p className="mt-3 text-[10px] text-[color:var(--muted)]">Atlas has reported what it observed. The decision below is recorded against the Authority, not against Atlas.</p></section>{role === "AUTHORITY" && <form onSubmit={submit} className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6 space-y-4"><div className="space-y-1.5"><label className="text-[10px] font-bold uppercase text-[color:var(--muted)]">Action</label><select value={decision} onChange={(event) => setDecision(event.target.value)} className="w-full px-3 py-2 bg-[color:var(--surface-2)] border border-[color:var(--border)] rounded-lg text-xs"><option value="CONFIRM_CONCERN">Confirm Concern</option><option value="REQUEST_EVIDENCE">Request Evidence</option><option value="MARK_INCONCLUSIVE">Mark Inconclusive</option><option value="OVERRIDE">Override</option><option value="CLOSE">Close</option></select></div><div className="space-y-1.5"><label className="text-[10px] font-bold uppercase text-[color:var(--muted)]">Decision Reason</label><textarea required rows={3} value={reason} onChange={(event) => setReason(event.target.value)} className="w-full px-3 py-2 bg-[color:var(--surface-2)] border border-[color:var(--border)] rounded-lg text-xs" /></div>{error && <p className="text-xs text-red-400">{error}</p>}<button disabled={submitting} className="px-5 py-2.5 bg-[color:var(--primary)] text-black rounded-xl text-xs font-bold disabled:opacity-50">{submitting ? "Submitting…" : "Submit Decision"}</button></form>}<section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5"><div className="flex items-center justify-between gap-3"><h3 className="text-xs font-bold uppercase tracking-wider">Decision History</h3><AttributionTag actor="AUTHORITY" /></div><div className="mt-3 space-y-2">{finding.decisions.length ? finding.decisions.map((item) => <div key={item.id} className="p-3 rounded-lg bg-[color:var(--surface-2)] border border-[color:var(--border)]"><p className="text-xs font-bold">{item.decision}</p><p className="text-[10px] text-[color:var(--muted)] mt-1">{item.actor} · {item.reason}</p></div>) : <p className="text-xs text-[color:var(--muted)]">No decision recorded.</p>}</div></section></div>;
+  return <div className="space-y-5"><WorkspaceHeading title="Human Decision" subtitle="Authority disposition of the assurance finding" /><section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6"><div className="flex items-center justify-between gap-3"><p className="text-[10px] uppercase font-bold text-[color:var(--muted)]">Assurance Finding</p><AttributionTag actor="ATLAS" /></div><h2 className="text-lg font-bold mt-1">{finding.title}</h2><p className="text-xs text-[color:var(--muted)] mt-2">{finding.summary}</p><p className="mt-3 text-[10px] text-[color:var(--muted)]">Atlas has reported what it observed. The decision below is recorded against the Authority, not against Atlas.</p></section>{role === "AUTHORITY" && <form onSubmit={submit} className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6 space-y-4"><div className="space-y-1.5"><label className="text-[10px] font-bold uppercase text-[color:var(--muted)]">Action</label><select value={decision} onChange={(event) => setDecision(event.target.value)} className="w-full px-3 py-2 bg-[color:var(--surface-2)] border border-[color:var(--border)] rounded-lg text-xs"><option value="CONFIRM_CONCERN">Confirm Concern</option><option value="REQUEST_EVIDENCE">Request Evidence</option><option value="MARK_INCONCLUSIVE">Mark Inconclusive</option><option value="OVERRIDE">Override</option><option value="CLOSE">Close</option></select></div>{(() => {
+      const corr = cycle?.corroboration?.status;
+      const uncorroborated = corr === "INSUFFICIENT_EVIDENCE" || corr === "INCONCLUSIVE";
+      const closes = ["CLOSE", "OVERRIDE", "MARK_INCONCLUSIVE"].includes(decision);
+      if (!uncorroborated || !closes) return null;
+      return <div className="p-3 rounded-xl border border-amber-500/30 bg-amber-500/5">
+        <p className="text-[10px] font-bold uppercase tracking-wider text-amber-400">Closing without independent corroboration</p>
+        <p className="text-[10px] text-[color:var(--muted)] mt-1">
+          Corroboration returned <span className="font-mono">{corr}</span>, so Atlas could not confirm the claim against two independent sources.
+          You may still close this cycle — that is a governance decision reserved to the Authority — but the reason you give below is recorded
+          permanently against your name in the project journey and the final report.
+        </p>
+      </div>;
+    })()}<div className="space-y-1.5"><label className="text-[10px] font-bold uppercase text-[color:var(--muted)]">Decision Reason <span className="text-[color:var(--muted)]/70">(recorded in the Journey)</span></label><textarea required rows={3} value={reason} onChange={(event) => setReason(event.target.value)} className="w-full px-3 py-2 bg-[color:var(--surface-2)] border border-[color:var(--border)] rounded-lg text-xs" /></div>{error && <p className="text-xs text-red-400">{error}</p>}<button disabled={submitting} className="px-5 py-2.5 bg-[color:var(--primary)] text-black rounded-xl text-xs font-bold disabled:opacity-50">{submitting ? "Submitting…" : "Submit Decision"}</button></form>}<section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5"><div className="flex items-center justify-between gap-3"><h3 className="text-xs font-bold uppercase tracking-wider">Decision History</h3><AttributionTag actor="AUTHORITY" /></div><div className="mt-3 space-y-2">{finding.decisions.length ? finding.decisions.map((item) => <div key={item.id} className="p-3 rounded-lg bg-[color:var(--surface-2)] border border-[color:var(--border)]"><p className="text-xs font-bold">{item.decision}</p><p className="text-[10px] text-[color:var(--muted)] mt-1">{item.actor} · {item.reason}</p></div>) : <p className="text-xs text-[color:var(--muted)]">No decision recorded.</p>}</div></section></div>;
 }
 
 
