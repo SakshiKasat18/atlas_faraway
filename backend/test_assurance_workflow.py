@@ -1,7 +1,6 @@
 """End-to-end canonical Atlas execution assurance workflow test."""
 
 import datetime
-import json
 from io import BytesIO
 from pathlib import Path
 
@@ -17,7 +16,6 @@ from main import app
 
 client = TestClient(app)
 BACKEND_DIR = Path(__file__).parent
-SATELLITE_FILE = BACKEND_DIR / "satellite_cache" / "WF-TEST.json"
 
 
 @pytest.fixture(autouse=True)
@@ -25,7 +23,6 @@ def clean_database_and_files():
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     yield
-    SATELLITE_FILE.unlink(missing_ok=True)
     evidence_root = BACKEND_DIR / "static" / "dpr_uploads" / "evidence" / "WF-TEST"
     if evidence_root.exists():
         for path in sorted(evidence_root.rglob("*"), reverse=True):
@@ -68,6 +65,10 @@ def _seed_approved_baseline(authority: dict) -> tuple[str, str]:
         "name": "Workflow Test Project",
         "client_authority": "Workflow Authority",
         "project_type": "road",
+        "bbox": [73.0, 19.0, 73.1, 19.1],
+        "latitude": 19.05,
+        "longitude": 73.05,
+        "planned_start_date": "2024-01-01",
     }, headers=_headers(authority))
     assert project.status_code == 200
     db = SessionLocal()
@@ -101,7 +102,7 @@ def _seed_approved_baseline(authority: dict) -> tuple[str, str]:
         db.close()
 
 
-def test_complete_assurance_workflow_and_project_journey():
+def test_complete_assurance_workflow_and_project_journey(monkeypatch):
     authority, contractor, inspector = _users()
     _, baseline_id = _seed_approved_baseline(authority)
 
@@ -140,16 +141,22 @@ def test_complete_assurance_workflow_and_project_journey():
     assert field["sha256"]
     assert field["file_url"]
 
-    SATELLITE_FILE.write_text(json.dumps({
-        "id": "WF-TEST",
+    import satellite
+    monkeypatch.setattr(satellite, "analyze_project", lambda project_id, current_date=None, run_ml=False, project_config=None, persist_cache=True: {
+        "id": project_id,
+        "bbox": project_config["bbox"],
         "satellite_actual_pct": 59,
-        "reported_progress_pct": 72,
-        "discrepancy_pct": 13,
-        "status": "LAG_WARNING",
+        "status": "AWAITING_DPR",
         "confidence": 0.88,
-        "evidence": "Persisted Sentinel observation indicates 59% physical progress.",
+        "evidence": "Deterministic satellite observation indicates 59% physical progress.",
+        "data_source": "Test STAC",
+        "method": "Existing satellite engine",
+        "baseline_date": "2024-01-01",
+        "current_date": "2026-08-28",
+        "baseline_scene_id": "BASELINE-SCENE",
+        "current_scene_id": "CURRENT-SCENE",
         "scanned_at": "2026-08-28T11:20:00Z",
-    }))
+    })
     satellite_response = client.post(f"/api/v1/assurance-cycles/{cycle_id}/evidence/satellite", json={}, headers=_headers(inspector))
     assert satellite_response.status_code == 200
     assert satellite_response.json()["observed_progress_pct"] == 59
@@ -341,9 +348,10 @@ def test_satellite_adapter_uses_canonical_sql_project_configuration(monkeypatch)
     }, headers=_headers(authority)).json()
     captured = {}
     import satellite
-    def fake_analyze(project_id, current_date=None, run_ml=False, project_config=None):
+    def fake_analyze(project_id, current_date=None, run_ml=False, project_config=None, persist_cache=True):
         captured["project_id"] = project_id
         captured["config"] = project_config
+        captured["persist_cache"] = persist_cache
         return {
             "id": project_id,
             "bbox": project_config["bbox"],
@@ -362,5 +370,6 @@ def test_satellite_adapter_uses_canonical_sql_project_configuration(monkeypatch)
     assert result.status_code == 200
     assert captured["project_id"] == "WF-TEST"
     assert captured["config"]["bbox"] == [73.0, 19.0, 73.1, 19.1]
+    assert captured["persist_cache"] is False
     assert result.json()["metadata"]["observation_mode"] == "LIVE"
     assert result.json()["source"] == "SATELLITE"

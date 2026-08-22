@@ -1,11 +1,10 @@
 """Targeted tests for the read-only Atlas evidence aggregation API."""
 
-import json
+import datetime
 
 import pytest
 from fastapi.testclient import TestClient
 
-import evidence_summary
 import models
 from change_events import record_change_event
 from database import Base, SessionLocal, engine
@@ -118,8 +117,8 @@ def test_evidence_summary_tracks_selected_dpr_and_canonical_outputs():
     assert first_modules["compliance"]["state"] == "NOT_RUN"
     assert second_modules["compliance"]["data"]["status_counts"] == {"FAIL": 1}
     assert second_modules["journey"]["data"]["event_count"] == 1
-    assert second_modules["satellite"]["state"] == "NOT_LINKED"
-    assert second_modules["forensics"]["state"] == "NOT_LINKED"
+    assert second_modules["satellite"]["state"] == "NOT_RUN"
+    assert second_modules["forensics"]["state"] == "NOT_RUN"
 
 
 def test_evidence_summary_rejects_dpr_from_another_project():
@@ -141,43 +140,47 @@ def test_evidence_summary_rejects_dpr_from_another_project():
     assert response.status_code == 404
 
 
-def test_existing_legacy_artifacts_are_exposed_only_by_exact_project_id(tmp_path, monkeypatch):
-    registry = tmp_path / "projects_registry.json"
-    cache = tmp_path / "satellite_cache"
-    twins = tmp_path / "digital_twins"
-    storage = tmp_path / "storage"
-    cache.mkdir()
-    (cache / "dpr").mkdir()
-    (twins / "LINKED-PROJECT").mkdir(parents=True)
-    storage.mkdir()
-    registry.write_text(json.dumps({"projects": {"LINKED-PROJECT": {"id": "LINKED-PROJECT"}}}))
-    (cache / "LINKED-PROJECT.json").write_text(json.dumps({"id": "LINKED-PROJECT", "status": "NORMAL", "satellite_actual_pct": 40}))
-    (cache / "dpr" / "LINKED-PROJECT.json").write_text(json.dumps({"project_id": "LINKED-PROJECT", "reported_progress_pct": 42}))
-    ledger = {"LINKED-PROJECT": {"active_violations": [{"type": "SAFETY_VIOLATION", "description": "Missing hardhat"}], "timeline": [], "audit_ledger": []}}
-    (storage / "audit_ledgers.json").write_text(json.dumps(ledger))
-    cycle = {"cycle_id": "cycle-001", "project_id": "LINKED-PROJECT", "assurance_status": "COMPLETED", "dpr_analysis": {"investigations": [{"title": "Site concern", "severity": "HIGH"}]}, "cross_evidence": [{"rule_id": "CE-1", "title": "Correlated concern"}], "unified_risk": {"score": 55, "tier": "HIGH"}, "governance": {"status": "PENDING_REVIEW"}}
-    (twins / "LINKED-PROJECT" / "cycle-001.json").write_text(json.dumps(cycle))
-
-    monkeypatch.setattr(evidence_summary, "_PROJECT_REGISTRY_PATH", registry)
-    monkeypatch.setattr(evidence_summary, "_SATELLITE_CACHE_DIR", cache)
-    monkeypatch.setattr(evidence_summary, "_DIGITAL_TWINS_DIR", twins)
-    monkeypatch.setattr(evidence_summary, "_LEDGER_PATHS", (storage / "audit_ledgers.json",))
-
+def test_canonical_assurance_records_populate_execution_evidence_modules():
+    token = _authority_token()
     db = SessionLocal()
     try:
-        project = models.Project(id="LINKED-PROJECT", name="Linked", client_authority="Authority")
-        db.add(project)
+        user = db.query(models.User).filter(models.User.email == "evidence-authority@example.com").one()
+        contractor = models.Contractor(company_name="Canonical Contractor", ncri_score=82)
+        project = models.Project(id="LINKED-PROJECT", name="Linked", client_authority="Authority", contractor=contractor)
+        dpr = models.DPRDocument(project=project, file_name="linked.pdf", file_path="/tmp/linked.pdf", file_size_bytes=1, sha256_hash="e" * 64, validation_status=models.DPRValidationStatus.BASELINE_READY)
+        baseline = models.ProjectBaseline(project=project, dpr_document=dpr, version_number=1, is_approved=True, approved_by_user_id=user.id)
+        db.add_all([contractor, project, dpr, baseline])
+        db.flush()
+        cycle = models.AssuranceCycle(project=project, baseline=baseline, sequence_number=1, period_start=datetime.date(2026, 1, 1), period_end=datetime.date(2026, 1, 7), baseline_progress_pct=30, status="CLOSED", created_by_user_id=user.id)
+        db.add(cycle)
+        db.flush()
+        claim = models.ProgressClaim(project=project, cycle=cycle, claimed_progress_pct=42, submitted_by_user_id=user.id)
+        db.add(claim)
+        db.flush()
+        satellite = models.EvidenceArtifact(project=project, cycle=cycle, claim=claim, evidence_type="SATELLITE_OBSERVATION", source="SATELLITE", observed_progress_pct=40, observation={"status": "NORMAL"}, analysis_status="COMPLETED")
+        analyzed_image = models.EvidenceArtifact(project=project, cycle=cycle, claim=claim, evidence_type="SAFETY_PHOTO", source="INSPECTOR", observation={"ppe": {"violations": ["NO-Hardhat"]}, "forensics": {"tampering_detected": False}}, analysis_status="COMPLETED", integrity_status="VERIFIED")
+        db.add_all([satellite, analyzed_image])
+        db.flush()
+        verification = models.VerificationResult(project=project, cycle=cycle, claim=claim, status="ALIGNED", claimed_progress_pct=42, observed_progress_pct=40, variance_pct=2, threshold_pct=10, confidence=0.9, method="TEST", method_version="1", summary="Aligned", evidence_ids=[satellite.id])
+        db.add(verification)
+        db.flush()
+        corroboration = models.CorroborationResult(project=project, cycle=cycle, verification=verification, status="CLEAR", source_evidence_ids=[satellite.id], source_types=["SATELLITE_OBSERVATION"], confidence=0.9, summary="Clear")
+        report = models.AssuranceReport(project=project, cycle=cycle, report_data={"canonical_workflow": {}}, generated_by_user_id=user.id)
+        db.add_all([corroboration, report])
         db.commit()
-        result = evidence_summary.build_evidence_summary(db, project)
     finally:
         db.close()
-
-    modules = result["modules"]
+    response = client.get("/api/v1/projects/LINKED-PROJECT/evidence-summary", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 200
+    modules = response.json()["modules"]
     assert modules["satellite"]["state"] == "AVAILABLE"
     assert modules["progress_claim"]["data"]["reported_progress_pct"] == 42
     assert modules["ppe_safety"]["state"] == "AVAILABLE"
     assert modules["ncri"]["state"] == "AVAILABLE"
-    assert modules["investigations"]["state"] == "AVAILABLE"
+    assert modules["forensics"]["state"] == "AVAILABLE"
+    assert modules["assurance_cycle"]["data"]["sequence_number"] == 1
+    assert modules["investigations"]["state"] == "NOT_RUN"
     assert modules["cross_evidence"]["state"] == "AVAILABLE"
-    assert modules["assurance_risk"]["data"]["score"] == 55
+    assert modules["cross_evidence"]["data"][0]["status"] == "CLEAR"
+    assert modules["assurance_risk"]["state"] == "NOT_RUN"
     assert modules["report"]["state"] == "AVAILABLE"

@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+import math
 import os
 import uuid
 from io import BytesIO
@@ -64,6 +65,35 @@ def _cycle_or_404(db: Session, cycle_id: str) -> models.AssuranceCycle:
     if not cycle:
         raise HTTPException(status_code=404, detail="Assurance cycle not found")
     return cycle
+
+
+def _canonical_satellite_config(project: models.Project) -> dict:
+    bbox = project.bbox
+    if not isinstance(bbox, list) or len(bbox) != 4:
+        raise HTTPException(status_code=409, detail="Satellite verification requires a four-value project bbox")
+    try:
+        min_lon, min_lat, max_lon, max_lat = [float(value) for value in bbox]
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=409, detail="Project bbox must contain numeric coordinates")
+    if not all(math.isfinite(value) for value in (min_lon, min_lat, max_lon, max_lat)):
+        raise HTTPException(status_code=409, detail="Project bbox coordinates must be finite")
+    if not (-180 <= min_lon < max_lon <= 180 and -90 <= min_lat < max_lat <= 90):
+        raise HTTPException(status_code=409, detail="Project bbox is outside valid longitude/latitude bounds or has invalid ordering")
+    if not project.planned_start_date:
+        raise HTTPException(status_code=409, detail="Satellite verification requires planned_start_date")
+    if project.planned_start_date > datetime.date.today():
+        raise HTTPException(status_code=409, detail="Satellite baseline date cannot be in the future")
+    if project.planned_end_date and project.planned_end_date < project.planned_start_date:
+        raise HTTPException(status_code=409, detail="Project planned_end_date cannot precede planned_start_date")
+    return {
+        "id": project.id,
+        "name": project.name,
+        "contractor": project.contractor.company_name if project.contractor else "",
+        "location": [project.latitude, project.longitude] if project.latitude is not None and project.longitude is not None else [],
+        "bbox": [min_lon, min_lat, max_lon, max_lat],
+        "baseline_date": project.planned_start_date.isoformat(),
+        "started": project.planned_start_date.isoformat(),
+    }
 
 
 def _evidence_url(item: models.EvidenceArtifact) -> Optional[str]:
@@ -613,44 +643,36 @@ def import_satellite_evidence(
     cycle = _cycle_or_404(db, cycle_id)
     if cycle.status == "CLOSED":
         raise HTTPException(status_code=409, detail="Cannot add satellite evidence to a closed cycle")
-    existing = db.query(models.EvidenceArtifact).filter(models.EvidenceArtifact.cycle_id == cycle.id, models.EvidenceArtifact.evidence_type == "SATELLITE_OBSERVATION").first()
-    if existing:
+    existing = db.query(models.EvidenceArtifact).filter(
+        models.EvidenceArtifact.cycle_id == cycle.id,
+        models.EvidenceArtifact.evidence_type == "SATELLITE_OBSERVATION",
+    ).order_by(models.EvidenceArtifact.created_at.desc(), models.EvidenceArtifact.id.desc()).first()
+    if existing and not refresh:
         return _serialize_evidence(existing)
-    path = Path(__file__).parent / "satellite_cache" / f"{cycle.project_id}.json"
-    payload = None
-    observation_mode = "CACHED"
-    if not refresh:
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            payload = None
-    if payload is None:
-        project = cycle.project
-        if not project.bbox or not project.planned_start_date:
-            raise HTTPException(status_code=409, detail="Satellite verification requires project bbox and planned_start_date, or an existing cached observation")
-        from satellite import analyze_project
-        config = {
-            "id": project.id,
-            "name": project.name,
-            "contractor": project.contractor.company_name if project.contractor else "",
-            "location": [project.latitude, project.longitude] if project.latitude is not None and project.longitude is not None else [],
-            "bbox": project.bbox,
-            "baseline_date": project.planned_start_date.isoformat(),
-            "started": project.planned_start_date.isoformat(),
-        }
-        try:
-            payload = analyze_project(project.id, run_ml=False, project_config=config)
-        except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"Satellite verification failed: {exc}") from exc
-        if payload.get("error"):
-            raise HTTPException(status_code=502, detail=payload["error"])
-        observation_mode = "LIVE"
+    project = cycle.project
+    config = _canonical_satellite_config(project)
+    from satellite import analyze_project, compare_reported_progress
+    try:
+        payload = analyze_project(project.id, run_ml=False, project_config=config, persist_cache=False)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Satellite verification failed: {exc}") from exc
+    if payload.get("error"):
+        raise HTTPException(status_code=502, detail=payload["error"])
     if payload.get("id") != cycle.project_id or payload.get("satellite_actual_pct") is None:
-        raise HTTPException(status_code=409, detail="Persisted satellite output is not valid for this project")
+        raise HTTPException(status_code=409, detail="Satellite output is not valid for this project")
+    claim = max(cycle.claims, key=lambda item: item.submitted_at) if cycle.claims else None
+    if claim:
+        payload.update(compare_reported_progress(
+            claim.claimed_progress_pct,
+            payload.get("satellite_actual_pct"),
+            high_confidence=bool(payload.get("high_confidence_observation")),
+        ))
+        payload["claim_id"] = claim.id
+    observation_mode = "LIVE_REFRESH" if existing else "LIVE"
     item = models.EvidenceArtifact(
         project_id=cycle.project_id,
         cycle_id=cycle.id,
-        claim_id=cycle.claims[0].id if cycle.claims else None,
+        claim_id=claim.id if claim else None,
         evidence_type="SATELLITE_OBSERVATION",
         description=payload.get("evidence"),
         observed_progress_pct=float(payload["satellite_actual_pct"]),
@@ -666,6 +688,14 @@ def import_satellite_evidence(
         confidence=payload.get("confidence"),
         integrity_status="VERIFIED",
         provenance={
+            "project_id": project.id,
+            "assurance_cycle_id": cycle.id,
+            "bbox": config["bbox"],
+            "configured_baseline_date": config["baseline_date"],
+            "baseline_observation_date": payload.get("baseline_date"),
+            "current_observation_date": payload.get("current_date"),
+            "baseline_scene_id": payload.get("baseline_scene_id"),
+            "current_scene_id": payload.get("current_scene_id"),
             "data_source": payload.get("data_source"),
             "method": payload.get("method"),
             "scanned_at": payload.get("scanned_at"),

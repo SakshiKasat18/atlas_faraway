@@ -550,7 +550,23 @@ def save_dpr_record(project_id, reported_pct, source, source_url=None, reported_
     return record
 
 
-def analyze_project(project_id, current_date=None, run_ml=False, project_config=None):
+def compare_reported_progress(reported, actual, high_confidence=False):
+    """Apply the existing satellite discrepancy thresholds to a canonical claim."""
+    discrepancy = round(float(reported) - float(actual), 2)
+    ghost_threshold = _alert_thresh["ghost_alert_pct_high_confidence"] if high_confidence else _alert_thresh["ghost_alert_pct"]
+    lag_threshold = _alert_thresh["lag_warning_pct_high_confidence"] if high_confidence else _alert_thresh["lag_warning_pct"]
+    if discrepancy > ghost_threshold:
+        status = "GHOST_ALERT"
+    elif discrepancy > lag_threshold:
+        status = "LAG_WARNING"
+    elif discrepancy < _alert_thresh["unreported_progress_pct"]:
+        status = "UNREPORTED_PROGRESS"
+    else:
+        status = "NORMAL"
+    return {"reported_progress_pct": float(reported), "discrepancy_pct": discrepancy, "status": status}
+
+
+def analyze_project(project_id, current_date=None, run_ml=False, project_config=None, persist_cache=True):
     """Analyze a registry project or an explicitly supplied canonical SQL project configuration."""
     p = project_config or PROJECTS.get(project_id)
     if not p:
@@ -693,25 +709,18 @@ def analyze_project(project_id, current_date=None, run_ml=False, project_config=
     _class_to_png(cls_t2, CACHE_DIR / f"{project_id}_landcover_current.png")
     _transition_png(cls_t1, cls_t2, CACHE_DIR / f"{project_id}_transitions.png")
 
-    dpr = _load_dpr(project_id)
+    # Canonical SQL callers supply their own claim after collection. Legacy
+    # registry callers retain the existing JSON claim behavior.
+    dpr = None if project_config is not None else _load_dpr(project_id)
+    high_conf = bool(
+        temporal_result and
+        temporal_result.get("temporal_confidence", 0) > _alert_thresh["high_confidence_temporal_min"]
+    )
     if dpr:
         reported    = dpr["reported_progress_pct"]
-        discrepancy = round(reported - satellite_actual_pct, 2)
-        high_conf   = bool(
-            temporal_result and
-            temporal_result.get("temporal_confidence", 0) > _alert_thresh["high_confidence_temporal_min"]
-        )
-        ghost_thresh = _alert_thresh["ghost_alert_pct_high_confidence"] if high_conf else _alert_thresh["ghost_alert_pct"]
-        lag_thresh   = _alert_thresh["lag_warning_pct_high_confidence"] if high_conf else _alert_thresh["lag_warning_pct"]
-        unrep_thresh = _alert_thresh["unreported_progress_pct"]
-        if discrepancy > ghost_thresh:
-            status = "GHOST_ALERT"
-        elif discrepancy > lag_thresh:
-            status = "LAG_WARNING"
-        elif discrepancy < unrep_thresh:
-            status = "UNREPORTED_PROGRESS"
-        else:
-            status = "NORMAL"
+        comparison = compare_reported_progress(reported, satellite_actual_pct, high_confidence=high_conf)
+        discrepancy = comparison["discrepancy_pct"]
+        status = comparison["status"]
         dpr_block = dpr
     else:
         reported    = None
@@ -773,6 +782,7 @@ def analyze_project(project_id, current_date=None, run_ml=False, project_config=
         "reported_progress_pct":     reported,
         "discrepancy_pct":           discrepancy,
         "status":                    status,
+        "high_confidence_observation": high_conf,
         "dpr_record":                dpr_block,
         "ml_change_detection":       ml_block,
         "confidence":                final_confidence,
@@ -801,8 +811,9 @@ def analyze_project(project_id, current_date=None, run_ml=False, project_config=
         "scanned_at": datetime.now(timezone.utc).isoformat(),
     }
 
-    with open(CACHE_DIR / f"{project_id}.json", "w") as f:
-        json.dump(result, f, indent=2)
+    if persist_cache:
+        with open(CACHE_DIR / f"{project_id}.json", "w") as f:
+            json.dump(result, f, indent=2)
     return result
 
 
