@@ -202,6 +202,28 @@ def _bbox_in_src_crs(bbox_wgs84, src):
     return transform_bounds("EPSG:4326", src.crs, *bbox_wgs84, densify_pts=21)
 
 
+def _asset_aoi_coverage(item, bbox) -> float:
+    """Fraction of the requested AOI covered by an item's reference raster."""
+    try:
+        with rasterio.open(item.assets["red"].href) as src:
+            left, bottom, right, top = _bbox_in_src_crs(bbox, src)
+            requested_area = max(right - left, 0) * max(top - bottom, 0)
+            if requested_area <= 0:
+                return 0.0
+            overlap_width = max(0.0, min(right, src.bounds.right) - max(left, src.bounds.left))
+            overlap_height = max(0.0, min(top, src.bounds.top) - max(bottom, src.bounds.bottom))
+            return min(1.0, overlap_width * overlap_height / requested_area)
+    except Exception as exc:
+        logger.warning("Could not evaluate AOI coverage for scene %s: %s", getattr(item, "id", "unknown"), exc)
+        return 0.0
+
+
+def _best_coverage_item(items, bbox):
+    """Choose deterministically among equivalent-date tiles by AOI coverage."""
+    ranked = [(_asset_aoi_coverage(item, bbox), item) for item in items]
+    return max(ranked, key=lambda pair: (pair[0], -float(pair[1].properties.get("eo:cloud_cover", 100) or 100), str(pair[1].id)), default=(0.0, None))[1]
+
+
 def _search_scene(bbox, target_date, days_window=None, max_cloud=None):
     days_window = days_window or _stac_primary["days_window"]
     max_cloud   = max_cloud   or _stac_primary["max_cloud_pct"]
@@ -220,8 +242,15 @@ def _search_scene(bbox, target_date, days_window=None, max_cloud=None):
     items = list(search.items())
     if not items:
         return None
-    items.sort(key=lambda it: abs((it.datetime - target).days))
-    return items[0]
+    nearest_delta = min(abs((item.datetime - target).days) for item in items)
+    nearest = [item for item in items if abs((item.datetime - target).days) == nearest_delta]
+    selected = _best_coverage_item(nearest, bbox)
+    coverage = _asset_aoi_coverage(selected, bbox)
+    if coverage < 0.995:
+        logger.warning("No single scene covers the requested AOI (best coverage %.1f%%)", coverage * 100)
+        return None
+    logger.info("Selected scene %s for complete AOI coverage", selected.id)
+    return selected
 
 
 def _search_sar_scene(bbox, target_date, days_window=None):
@@ -273,15 +302,17 @@ def _search_temporal_stack(bbox, anchor_date_str: str, months_back: int = None, 
     if not items:
         return []
 
-    # De-duplicate: keep at most 1 scene per calendar month
-    seen_months: set = set()
-    stack = []
+    # De-duplicate: keep the best-covering scene per calendar month.
+    monthly: dict[tuple[int, int], list] = {}
     items.sort(key=lambda it: it.datetime, reverse=True)  # newest first
     for it in items:
         month_key = (it.datetime.year, it.datetime.month)
-        if month_key not in seen_months:
-            seen_months.add(month_key)
-            stack.append(it)
+        monthly.setdefault(month_key, []).append(it)
+    stack = []
+    for key in sorted(monthly, reverse=True):
+        selected = _best_coverage_item(monthly[key], bbox)
+        if selected and _asset_aoi_coverage(selected, bbox) >= 0.995:
+            stack.append(selected)
         if len(stack) >= months_back:
             break
 
