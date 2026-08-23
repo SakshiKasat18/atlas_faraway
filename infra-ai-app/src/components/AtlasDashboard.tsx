@@ -32,6 +32,7 @@ import {
   Trash2,
   X,
   Clock,
+  Presentation,
 } from "lucide-react";
 import {
   atlasListProjects,
@@ -199,6 +200,25 @@ export function AtlasDashboard({ user, onLogout }: Props) {
 
   // State: View tab
   const [activeTab, setActiveTab] = useState<WorkspaceStage>("dpr");
+
+  // Presenter Mode: quiet chrome for the 3-minute demo. Purely visual.
+  // Persisted so the presenter can preload the toggle before opening the demo.
+  const [presenterMode, setPresenterMode] = useState<boolean>(false);
+  useEffect(() => {
+    try {
+      const stored = typeof window !== "undefined" ? window.localStorage.getItem("atlas_presenter_mode") : null;
+      if (stored === "1") setPresenterMode(true);
+    } catch { /* ignore */ }
+  }, []);
+  const togglePresenterMode = useCallback(() => {
+    setPresenterMode((prev) => {
+      const next = !prev;
+      try {
+        if (typeof window !== "undefined") window.localStorage.setItem("atlas_presenter_mode", next ? "1" : "0");
+      } catch { /* ignore */ }
+      return next;
+    });
+  }, []);
 
   // State: Create project form
   const [newProj, setNewProj] = useState({
@@ -773,6 +793,7 @@ export function AtlasDashboard({ user, onLogout }: Props) {
         </div>
 
         {/* User Persona Chip */}
+        {!presenterMode && (
         <div className="px-5 py-3 border-b border-[color:var(--border)] bg-[color:var(--surface-2)]/40 flex items-center justify-between">
           <div className="min-w-0 pr-2">
             <p className="text-xs font-semibold truncate">{user.full_name}</p>
@@ -782,12 +803,12 @@ export function AtlasDashboard({ user, onLogout }: Props) {
             {user.role}
           </span>
         </div>
-
+        )}
         {/* Project List */}
         <div className="flex-1 overflow-y-auto scroll-thin">
           <div className="px-5 py-3 flex items-center justify-between">
             <p className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Projects</p>
-            <div className="flex items-center gap-1.5">
+            <div className={`flex items-center gap-1.5 ${presenterMode ? "hidden" : ""}`}>
               <button
                 data-testid="projects-refresh-button"
                 onClick={loadProjects}
@@ -921,11 +942,25 @@ export function AtlasDashboard({ user, onLogout }: Props) {
 
                 {/* Role badge indicator in header */}
                 <div className="flex items-center gap-2">
+                  <button
+                    data-testid="presenter-mode-toggle"
+                    onClick={togglePresenterMode}
+                    title={presenterMode ? "Exit Presenter Mode" : "Enter Presenter Mode"}
+                    aria-pressed={presenterMode}
+                    className={`flex items-center gap-1.5 px-2 py-1 rounded-md border text-[10px] font-bold uppercase tracking-wider transition-colors ${
+                      presenterMode
+                        ? "bg-[color:var(--primary)] text-white border-[color:var(--primary)]"
+                        : "bg-[color:var(--surface-2)] text-[color:var(--muted)] border-[color:var(--border)] hover:text-[color:var(--foreground)] hover:border-[color:var(--border-strong)]"
+                    }`}
+                  >
+                    <Presentation className="w-3 h-3" />
+                    Presenter
+                  </button>
                   <span className="text-[10px] text-[color:var(--muted)]">Active Workspace:</span>
                   <span className={`px-2 py-0.5 rounded-md border text-[10px] font-bold uppercase ${roleMeta.bg} ${roleMeta.text} ${roleMeta.border}`}>
                     {user.role} MODE
                   </span>
-                  {isAuthority && (
+                  {isAuthority && !presenterMode && (
                     <button
                       onClick={() => { setProjectDeleteError(null); setDeletingProject(selectedProj); }}
                       className="ml-2 flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-red-500/30 text-red-400 hover:bg-red-500/10 text-[10px] font-bold uppercase"
@@ -941,8 +976,8 @@ export function AtlasDashboard({ user, onLogout }: Props) {
               )}
 
               {/* Lifecycle progression bar */}
-              <div className="mt-4 pt-3 border-t border-[color:var(--border)]/60">
-                <div className="flex items-center gap-1 flex-wrap text-[10px]">
+              <div className={`mt-4 pt-3 border-t border-[color:var(--border)]/60 ${presenterMode ? "pb-2" : ""}`}>
+                <div className={`flex items-center gap-1 flex-wrap ${presenterMode ? "text-xs" : "text-[10px]"}`}>
                   {workflowStages.map((stage, index) => <div key={stage.key} className="flex items-center gap-1">{index > 0 && <span className="text-[color:var(--muted)]">→</span>}<WorkflowLifecycleStep index={index + 1} label={stage.label} enabled={stage.enabled} complete={stage.complete} current={activeTab === stage.key} onClick={() => setActiveTab(stage.key)} /></div>)}
                 </div>
               </div>
@@ -2681,11 +2716,11 @@ function CanonicalEvidenceSubmission({ cycle, role, satelliteAvailable, onAddEvi
 // The four evidence categories a reviewer actually thinks in. Each is shown
 // even when empty, so a missing category reads as "nothing submitted" rather
 // than being invisible.
-const EVIDENCE_GROUPS: { type: string; title: string; blurb: string }[] = [
-  { type: "FIELD_PROGRESS", title: "Field / Progress Photos", blurb: "Inspector observations of physical execution" },
-  { type: "SAFETY_PHOTO", title: "Safety / PPE Photos", blurb: "Site safety evidence analysed by the PPE model" },
-  { type: "SATELLITE_OBSERVATION", title: "Satellite Observation", blurb: "Independent overhead observation of the project AOI" },
-  { type: "SUPPORTING_DOCUMENT", title: "Supporting Documents", blurb: "Contractor measurement sheets and correspondence" },
+const EVIDENCE_GROUPS: { type: string; title: string; blurb: string; icon: "field" | "safety" | "satellite" | "document" }[] = [
+  { type: "FIELD_PROGRESS", title: "Field / Progress Photos", blurb: "Inspector observations of physical execution", icon: "field" },
+  { type: "SAFETY_PHOTO", title: "Safety / PPE Photos", blurb: "Site safety evidence analysed by the PPE model", icon: "safety" },
+  { type: "SATELLITE_OBSERVATION", title: "Satellite Observation", blurb: "Independent overhead observation of the project AOI", icon: "satellite" },
+  { type: "SUPPORTING_DOCUMENT", title: "Supporting Documents", blurb: "Contractor measurement sheets and correspondence", icon: "document" },
 ];
 
 /**
@@ -2697,32 +2732,48 @@ const EVIDENCE_GROUPS: { type: string; title: string; blurb: string }[] = [
  * ones the verification step consumes.
  */
 function evidenceStage(item: AtlasEvidenceArtifact): { label: string; tone: string } {
-  if (item.analysis_status === "FAILED") return { label: "Analysis failed", tone: "text-red-400 border-red-500/30 bg-red-500/5" };
-  if (item.analysis_status === "PENDING") return { label: "Processing", tone: "text-amber-400 border-amber-500/30 bg-amber-500/5" };
-  if (item.analysis_status === "NOT_APPLICABLE") return { label: "Stored", tone: "text-[color:var(--muted)] border-[color:var(--border)]" };
-  if (item.observed_progress_pct != null) return { label: "Ready for verification", tone: "text-green-400 border-green-500/30 bg-green-500/5" };
-  return { label: "Analysis complete", tone: "text-green-400 border-green-500/30 bg-green-500/5" };
+  if (item.analysis_status === "FAILED") return { label: "Analysis failed", tone: "chip-danger" };
+  if (item.analysis_status === "PENDING") return { label: "Processing", tone: "chip-warning" };
+  if (item.analysis_status === "NOT_APPLICABLE") return { label: "Stored", tone: "chip-muted" };
+  if (item.observed_progress_pct != null) return { label: "Ready for verification", tone: "chip-success" };
+  return { label: "Analysis complete", tone: "chip-success" };
 }
 
 function CanonicalEvidenceGroups({ evidence }: { evidence: AtlasEvidenceArtifact[] }) {
-  return <div className="space-y-4">{EVIDENCE_GROUPS.map((group) => {
+  const iconFor = (icon: string) => {
+    switch (icon) {
+      case "field": return <ClipboardList className="w-4 h-4 text-[color:var(--info)]" />;
+      case "safety": return <AlertTriangle className="w-4 h-4 text-[color:var(--warning)]" />;
+      case "satellite": return <Layers className="w-4 h-4 text-[color:var(--primary)]" />;
+      case "document": return <FileText className="w-4 h-4 text-[color:var(--muted)]" />;
+      default: return null;
+    }
+  };
+  return <div data-testid="evidence-groups" className="space-y-4">{EVIDENCE_GROUPS.map((group) => {
     const items = evidence
       .filter((item) => item.evidence_type === group.type)
       .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-    return <section key={group.type} className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5">
+    return <section key={group.type} data-testid={`evidence-group-${group.type.toLowerCase()}`} className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5">
       <div className="flex items-start justify-between gap-3">
-        <div>
-          <h3 className="text-xs font-bold uppercase tracking-wider">{group.title}</h3>
-          <p className="text-[10px] text-[color:var(--muted)] mt-1">{group.blurb}</p>
+        <div className="flex items-start gap-3">
+          <div className="mt-0.5 w-8 h-8 rounded-lg bg-[color:var(--surface-2)] border border-[color:var(--border)] flex items-center justify-center shrink-0">
+            {iconFor(group.icon)}
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-[color:var(--foreground)]">{group.title}</h3>
+            <p className="text-[11px] text-[color:var(--muted)] mt-1">{group.blurb}</p>
+          </div>
         </div>
-        <span className="px-2 py-1 rounded-lg border border-[color:var(--border)] text-[10px] font-mono shrink-0">{items.length}</span>
+        <span className={`chip ${items.length ? "chip-success" : "chip-muted"} shrink-0`}>{items.length} {items.length === 1 ? "item" : "items"}</span>
       </div>
-      <div className="mt-3 space-y-2">
+      <div className="mt-4 space-y-3">
         {items.length && group.type === "SATELLITE_OBSERVATION"
-          ? <><CanonicalEvidenceItem item={items[0]} />{items.length > 1 && <details className="rounded-xl border border-[color:var(--border)] bg-[color:var(--surface-2)]/40"><summary className="cursor-pointer px-3 py-2 text-[10px] font-bold text-[color:var(--muted)]">Previous observations ({items.length - 1})</summary><div className="space-y-2 border-t border-[color:var(--border)] p-2">{items.slice(1).map((item) => <CanonicalEvidenceItem key={item.id} item={item} />)}</div></details>}</>
+          ? <><CanonicalEvidenceItem item={items[0]} />{items.length > 1 && <details className="rounded-xl border border-[color:var(--border)] bg-[color:var(--surface-2)]"><summary className="cursor-pointer px-3 py-2 text-[11px] font-semibold text-[color:var(--muted)]">Previous observations ({items.length - 1})</summary><div className="space-y-3 border-t border-[color:var(--border)] p-3">{items.slice(1).map((item) => <CanonicalEvidenceItem key={item.id} item={item} />)}</div></details>}</>
           : items.length
           ? items.map((item) => <CanonicalEvidenceItem key={item.id} item={item} />)
-          : <p className="text-[10px] text-[color:var(--muted)] italic">Not submitted for this cycle.</p>}
+          : <div className="rounded-xl border border-dashed border-[color:var(--border)] bg-[color:var(--surface-2)]/60 p-4 text-center">
+              <p className="text-[11px] text-[color:var(--muted)]">Nothing submitted for this cycle yet.</p>
+            </div>}
       </div>
     </section>;
   })}</div>;
@@ -2775,37 +2826,82 @@ function CanonicalSatelliteEvidence({ item }: { item: AtlasEvidenceArtifact }) {
   const temporal = providerBacked ? objectRecord(objectRecord(metadata.quality).temporal_consistency) : {};
   const ready = providerBacked && item.analysis_status === "COMPLETED" && observed != null;
   const status = item.analysis_status === "FAILED" ? "Observation failed" : ready ? "Ready for verification" : "Provider provenance incomplete";
-  const statusTone = ready ? "text-green-400 border-green-500/30 bg-green-500/5" : "text-amber-400 border-amber-500/30 bg-amber-500/5";
+  const statusChip = ready ? "chip-success" : item.analysis_status === "FAILED" ? "chip-danger" : "chip-warning";
 
-  return <article className="overflow-hidden rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface-2)]">
-    <div className="p-4 sm:p-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div><p className="text-[9px] font-bold uppercase tracking-[0.22em] text-[color:var(--primary)]">Satellite observation</p><p className="mt-1 text-[10px] text-[color:var(--muted)]">{providerBacked ? provider : nonProductionSource ? "Non-production provider record" : "Provider not established"}</p></div><span className={`w-fit rounded-md border px-2 py-1 text-[9px] font-bold ${statusTone}`}>{status}</span></div>
-      <div className="mt-5 grid grid-cols-2 gap-x-4 gap-y-5 md:grid-cols-4"><SatelliteMetric label="Observed change" value={observed == null ? "Not available" : `${observed.toFixed(2)}%`} prominent /><SatelliteMetric label="Confidence" value={confidence == null ? "Not available" : `${(confidence * 100).toFixed(1)}%`} /><SatelliteMetric label="Current acquisition" value={formatSatelliteDate(currentAcquired)} /><SatelliteMetric label="Baseline acquisition" value={formatSatelliteDate(baselineAcquired)} /></div>
-      {providerBacked && item.description && <p className="mt-4 max-w-3xl text-[11px] leading-relaxed text-[color:var(--muted)]">{item.description}</p>}
-      {!providerBacked && <p className="mt-4 max-w-3xl text-[11px] leading-relaxed text-amber-400">This persisted record does not contain production provider provenance. Atlas will not present its observation values or imagery as live evidence.</p>}
+  return <article data-testid={`satellite-evidence-${item.id}`} className="overflow-hidden rounded-xl border border-[color:var(--border)] bg-[color:var(--surface-2)]">
+    <div className="p-5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <p className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--primary)]">Satellite observation</p>
+          <p className="mt-1 text-[11px] text-[color:var(--muted)]">
+            {providerBacked ? provider : nonProductionSource ? "Non-production provider record" : "Provider not established"}
+          </p>
+        </div>
+        <span className={`chip ${statusChip} w-fit`}>{status}</span>
+      </div>
+
+      <div className="mt-5 grid grid-cols-2 gap-x-4 gap-y-4 md:grid-cols-4">
+        <SatelliteMetric label="Observed change" value={observed == null ? "—" : `${observed.toFixed(2)}%`} prominent />
+        <SatelliteMetric label="Confidence" value={confidence == null ? "—" : `${(confidence * 100).toFixed(1)}%`} />
+        <SatelliteMetric label="Current acquisition" value={formatSatelliteDate(currentAcquired)} />
+        <SatelliteMetric label="Baseline acquisition" value={formatSatelliteDate(baselineAcquired)} />
+      </div>
+
+      {providerBacked && item.description && (
+        <p className="mt-4 max-w-3xl text-[11px] leading-relaxed text-[color:var(--muted)]">{item.description}</p>
+      )}
+      {!providerBacked && (
+        <p className="mt-4 max-w-3xl text-[11px] leading-relaxed text-[color:var(--warning)] bg-[color:var(--warning-soft)] border border-[color:var(--warning)]/25 rounded-lg p-2.5">
+          This persisted record does not contain production provider provenance. Atlas will not present its observation values or imagery as live evidence.
+        </p>
+      )}
     </div>
+
     <details className="border-t border-[color:var(--border)]">
-      <summary className="cursor-pointer list-none px-4 py-3 text-[10px] font-bold text-[color:var(--primary)] sm:px-5">View Satellite Evidence</summary>
-      <div className="space-y-6 border-t border-[color:var(--border)] p-4 sm:p-5">
+      <summary className="cursor-pointer list-none px-5 py-3 text-[11px] font-bold text-[color:var(--primary)] hover:bg-[color:var(--surface)] transition-colors">View satellite evidence</summary>
+      <div className="space-y-6 border-t border-[color:var(--border)] bg-[color:var(--surface)] p-5">
         {(images.rgb_baseline || images.rgb_current) && <SatelliteImagePair title="RGB comparison" leftLabel="Baseline" left={images.rgb_baseline} rightLabel="Current" right={images.rgb_current} />}
         {(images.ndvi_baseline || images.ndvi_current) && <SatelliteImagePair title="NDVI" leftLabel="NDVI before" left={images.ndvi_baseline} rightLabel="NDVI now" right={images.ndvi_current} />}
         {(images.landcover_baseline || images.landcover_current) && <SatelliteImagePair title="Land cover" leftLabel="Land cover before" left={images.landcover_baseline} rightLabel="Land cover now" right={images.landcover_current} />}
         {images.transitions && <div><SatelliteSectionTitle title="Detected change" /><SatelliteImage label="Transition map" path={images.transitions} /></div>}
         {(Object.keys(baselineCover).length > 0 || Object.keys(currentCover).length > 0) && <LandCoverComparison baseline={baselineCover} current={currentCover} />}
         {Object.keys(transitions).some((key) => key !== "total_aoi_px") && <TransitionChart transitions={transitions} />}
-        <div className="rounded-xl border border-[color:var(--border)] bg-[color:var(--surface)]/50 p-3"><p className="text-[10px] font-bold">Temporal observations</p><p className="mt-1 text-[10px] text-[color:var(--muted)]">{finiteNumber(temporal.scenes_usable) != null ? `${finiteNumber(temporal.scenes_usable)} usable scenes contributed to confidence. Per-scene history is not persisted, so no temporal trend is shown.` : "Temporal history is not available for this observation."}</p></div>
-        <details className="rounded-xl border border-[color:var(--border)] bg-[color:var(--surface)]/50"><summary className="cursor-pointer px-3 py-2 text-[10px] font-bold">Evidence details</summary><dl className="grid grid-cols-1 gap-3 border-t border-[color:var(--border)] p-3 text-[10px] sm:grid-cols-2"><SatelliteDetailFact label="Provider" value={providerBacked ? provider : nonProductionSource ? "Non-production source withheld" : "Not available"} /><SatelliteDetailFact label="Collection" value={stringValue(provenance.collection) || "Not available"} /><SatelliteDetailFact label="Current scene" value={currentScene || "Not available"} /><SatelliteDetailFact label="Baseline scene" value={baselineScene || "Not available"} /><SatelliteDetailFact label="AOI" value={formatAoi(provenance.bbox)} /><SatelliteDetailFact label="Collection mode" value={providerBacked ? formatObservationMode(stringValue(provenance.observation_mode)) : "Not established"} /><SatelliteDetailFact label="Analysed" value={formatSatelliteDate(stringValue(provenance.scanned_at))} /><SatelliteDetailFact label="Method" value={stringValue(provenance.method) || "Not available"} /></dl>{providerBacked && provenance.stac_url && <div className="border-t border-[color:var(--border)] px-3 py-2"><EvidenceLink href={provenance.stac_url} label="Provider catalogue" /></div>}</details>
+        <div className="rounded-xl border border-[color:var(--border)] bg-[color:var(--surface-2)] p-3">
+          <p className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Temporal observations</p>
+          <p className="mt-1.5 text-[11px] text-[color:var(--muted)]">
+            {finiteNumber(temporal.scenes_usable) != null
+              ? `${finiteNumber(temporal.scenes_usable)} usable scenes contributed to confidence. Per-scene history is not persisted, so no temporal trend is shown.`
+              : "Temporal history is not available for this observation."}
+          </p>
+        </div>
+        <details className="rounded-xl border border-[color:var(--border)] bg-[color:var(--surface-2)]">
+          <summary className="cursor-pointer px-3 py-2 text-[11px] font-semibold text-[color:var(--muted)] hover:text-[color:var(--foreground)] transition-colors">Evidence details</summary>
+          <dl className="grid grid-cols-1 gap-3 border-t border-[color:var(--border)] p-3 text-[11px] sm:grid-cols-2">
+            <SatelliteDetailFact label="Provider" value={providerBacked ? provider : nonProductionSource ? "Non-production source withheld" : "Not available"} />
+            <SatelliteDetailFact label="Collection" value={stringValue(provenance.collection) || "Not available"} />
+            <SatelliteDetailFact label="Current scene" value={currentScene || "Not available"} />
+            <SatelliteDetailFact label="Baseline scene" value={baselineScene || "Not available"} />
+            <SatelliteDetailFact label="AOI" value={formatAoi(provenance.bbox)} />
+            <SatelliteDetailFact label="Collection mode" value={providerBacked ? formatObservationMode(stringValue(provenance.observation_mode)) : "Not established"} />
+            <SatelliteDetailFact label="Analysed" value={formatSatelliteDate(stringValue(provenance.scanned_at))} />
+            <SatelliteDetailFact label="Method" value={stringValue(provenance.method) || "Not available"} />
+          </dl>
+          {providerBacked && provenance.stac_url && <div className="border-t border-[color:var(--border)] px-3 py-2"><EvidenceLink href={provenance.stac_url} label="Provider catalogue" /></div>}
+        </details>
       </div>
     </details>
   </article>;
 }
 
 function SatelliteMetric({ label, value, prominent = false }: { label: string; value: string; prominent?: boolean }) {
-  return <div><p className="text-[8px] font-bold uppercase tracking-wider text-[color:var(--muted)]">{label}</p><p className={`mt-1 font-mono font-bold ${prominent ? "text-2xl" : "text-sm"}`}>{value}</p></div>;
+  return <div>
+    <p className="text-[9px] font-bold uppercase tracking-widest text-[color:var(--muted)]">{label}</p>
+    <p className={`mt-1.5 font-mono font-bold text-[color:var(--foreground)] ${prominent ? "text-2xl" : "text-sm"}`}>{value}</p>
+  </div>;
 }
 
 function SatelliteSectionTitle({ title }: { title: string }) {
-  return <h4 className="mb-2 text-[9px] font-bold uppercase tracking-[0.18em] text-[color:var(--muted)]">{title}</h4>;
+  return <h4 className="mb-2 text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">{title}</h4>;
 }
 
 function SatelliteImagePair({ title, leftLabel, left, rightLabel, right }: { title: string; leftLabel: string; left?: string; rightLabel: string; right?: string }) {
@@ -2824,7 +2920,7 @@ function SatelliteImage({ label, path }: { label: string; path: string }) {
 
 function LandCoverComparison({ baseline, current }: { baseline: Record<string, number>; current: Record<string, number> }) {
   const categories = Array.from(new Set([...Object.keys(baseline), ...Object.keys(current)]));
-  return <div><SatelliteSectionTitle title="Land-cover comparison · two dates" /><div className="space-y-3">{categories.map((category) => <div key={category} className="grid grid-cols-[100px_1fr] gap-3 text-[9px]"><span className="capitalize text-[color:var(--muted)]">{category.replace(/_/g, " ")}</span><div className="space-y-1"><ComparisonBar label="Baseline" value={baseline[category]} tone="bg-slate-400" /><ComparisonBar label="Current" value={current[category]} tone="bg-[color:var(--primary)]" /></div></div>)}</div></div>;
+  return <div><SatelliteSectionTitle title="Land-cover comparison · two dates" /><div className="space-y-3">{categories.map((category) => <div key={category} className="grid grid-cols-[100px_1fr] gap-3 text-[9px]"><span className="capitalize text-[color:var(--muted)]">{category.replace(/_/g, " ")}</span><div className="space-y-1"><ComparisonBar label="Baseline" value={baseline[category]} tone="bg-[color:var(--muted-2)]" /><ComparisonBar label="Current" value={current[category]} tone="bg-[color:var(--primary)]" /></div></div>)}</div></div>;
 }
 
 function ComparisonBar({ label, value, tone }: { label: string; value: number | undefined; tone: string }) {
@@ -2835,7 +2931,7 @@ function ComparisonBar({ label, value, tone }: { label: string; value: number | 
 function TransitionChart({ transitions }: { transitions: Record<string, number> }) {
   const total = finiteNumber(transitions.total_aoi_px);
   const entries = Object.entries(transitions).filter(([key]) => key !== "total_aoi_px");
-  return <div><SatelliteSectionTitle title="Land-cover transitions" /><div className="space-y-2">{entries.map(([label, raw]) => { const count = finiteNumber(raw) || 0; const share = total && total > 0 ? count / total * 100 : null; return <div key={label} className="text-[9px]"><div className="mb-1 flex justify-between gap-3"><span className="capitalize text-[color:var(--muted)]">{label.replace(/_/g, " ")}</span><span className="font-mono">{count.toLocaleString()} px{share == null ? "" : ` · ${share.toFixed(2)}%`}</span></div><div className="h-1.5 overflow-hidden rounded-full bg-[color:var(--border)]"><div className="h-full rounded-full bg-amber-400" style={{ width: `${share == null ? 0 : Math.max(0, Math.min(100, share))}%` }} /></div></div>; })}</div>{total != null && <p className="mt-2 text-[9px] text-[color:var(--muted)]">Valid AOI pixels: {total.toLocaleString()}</p>}</div>;
+  return <div><SatelliteSectionTitle title="Land-cover transitions" /><div className="space-y-2">{entries.map(([label, raw]) => { const count = finiteNumber(raw) || 0; const share = total && total > 0 ? count / total * 100 : null; return <div key={label} className="text-[9px]"><div className="mb-1 flex justify-between gap-3"><span className="capitalize text-[color:var(--muted)]">{label.replace(/_/g, " ")}</span><span className="font-mono">{count.toLocaleString()} px{share == null ? "" : ` · ${share.toFixed(2)}%`}</span></div><div className="h-1.5 overflow-hidden rounded-full bg-[color:var(--border)]"><div className="h-full rounded-full bg-[color:var(--warning)]" style={{ width: `${share == null ? 0 : Math.max(0, Math.min(100, share))}%` }} /></div></div>; })}</div>{total != null && <p className="mt-2 text-[9px] text-[color:var(--muted)]">Valid AOI pixels: {total.toLocaleString()}</p>}</div>;
 }
 
 function SatelliteDetailFact({ label, value }: { label: string; value: string }) {
@@ -2852,12 +2948,71 @@ function CanonicalEvidenceItem({ item }: { item: AtlasEvidenceArtifact }) {
   const satellite = item.evidence_type === "SATELLITE_OBSERVATION" ? recordValue(item.provenance) : {};
   const satelliteImages = item.evidence_type === "SATELLITE_OBSERVATION" ? recordValue(recordValue(item.metadata).images) : {};
   const stage = evidenceStage(item);
-  return <div className="p-3 rounded-xl border border-[color:var(--border)] bg-[color:var(--surface-2)]"><div className="flex items-center justify-between gap-3"><div><p className="text-xs font-bold">{item.evidence_type.replace(/_/g, " ")}</p><p className="text-[10px] text-[color:var(--muted)] mt-1">{item.submitted_by} · {new Date(item.created_at).toLocaleString()}</p></div><div className="text-right shrink-0">{item.observed_progress_pct != null && <p className="text-sm font-mono font-bold">{item.observed_progress_pct}% observed</p>}<span className={`inline-block mt-1 px-2 py-0.5 rounded-md border text-[9px] font-bold ${stage.tone}`}>{stage.label}</span><p className="text-[9px] font-mono text-[color:var(--muted)] mt-1">Integrity: {item.integrity_status}</p></div></div>{item.description && <p className="text-[10px] mt-2">{item.description}</p>}{ppe.analysis_type && <div className="mt-2 p-2 rounded-lg border border-[color:var(--border)]"><p className="text-[10px] font-bold">PPE: {displayValue(ppe.severity)} · {ppeVerdict(ppe).headline}</p><p className="text-[9px] text-[color:var(--muted)] mt-1">{ppeVerdict(ppe).detail}</p>{ppe.annotated_image_url && <EvidenceLink href={ppe.annotated_image_url} label="View PPE Analysis" />}</div>}{forensics.analysis_type && <div className="mt-2 p-2 rounded-lg border border-[color:var(--border)]"><p className="text-[10px] font-bold">Integrity: {item.integrity_status}</p><p className="text-[9px] text-[color:var(--muted)] mt-1">Tampering score: {displayValue(forensics.tampering_score)}</p>{forensics.ela_image_url && <EvidenceLink href={forensics.ela_image_url} label="View ELA" />}</div>}{satellite.data_source && <div className="mt-2 p-2 rounded-lg border border-[color:var(--border)]"><p className="text-[10px] font-bold">Provider: {displayValue(satellite.data_source)}</p><dl className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-1 text-[9px] font-mono text-[color:var(--muted)]">{satellite.current_scene_id && <SatelliteFact label="Scene" value={displayValue(satellite.current_scene_id)} />}{satellite.current_observation_date && <SatelliteFact label="Acquired" value={displayValue(satellite.current_observation_date)} />}{satellite.baseline_scene_id && <SatelliteFact label="Baseline scene" value={displayValue(satellite.baseline_scene_id)} />}{satellite.baseline_observation_date && <SatelliteFact label="Baseline acquired" value={displayValue(satellite.baseline_observation_date)} />}{satellite.bbox && <SatelliteFact label="AOI" value={arrayValue(satellite.bbox).map(displayValue).join(", ")} />}{satellite.scanned_at && <SatelliteFact label="Observed at" value={displayValue(satellite.scanned_at)} />}{satellite.observation_mode && <SatelliteFact label="Mode" value={displayValue(satellite.observation_mode)} />}</dl>{Object.keys(satelliteImages).length > 0 && <div className="mt-2"><EvidenceLinks images={satelliteImages} /></div>}</div>}{item.analysis_error && <p className="mt-2 text-[10px] text-red-400">{item.analysis_error}</p>}{item.file_url && <div className="mt-2"><EvidenceLink href={item.file_url} label="View Evidence" /></div>}</div>;
+  const ppeAssessment = ppe.analysis_type ? ppeVerdict(ppe) : null;
+  const ppeTone = ppe.violation_detected ? "chip-warning" : ppe.people_detected ? "chip-success" : "chip-muted";
+  return <article data-testid={`evidence-item-${item.id}`} className="rounded-xl border border-[color:var(--border)] bg-[color:var(--surface-2)] p-4">
+    <div className="flex items-start justify-between gap-3 flex-wrap">
+      <div className="min-w-0">
+        <p className="text-xs font-bold text-[color:var(--foreground)]">{item.evidence_type.replace(/_/g, " ")}</p>
+        <p className="text-[11px] text-[color:var(--muted)] mt-1">{item.submitted_by} · {new Date(item.created_at).toLocaleString()}</p>
+      </div>
+      <div className="flex flex-col items-end shrink-0 gap-1.5">
+        {item.observed_progress_pct != null && (
+          <p className="text-lg font-extrabold metric-value text-[color:var(--foreground)]">{item.observed_progress_pct}<span className="text-xs text-[color:var(--muted-2)] font-semibold ml-0.5">% observed</span></p>
+        )}
+        <span className={`chip ${stage.tone}`}>{stage.label}</span>
+      </div>
+    </div>
+    {item.description && <p className="text-[12px] text-[color:var(--muted)] mt-3 leading-relaxed">{item.description}</p>}
+
+    {ppeAssessment && (
+      <div className="mt-3 rounded-lg border border-[color:var(--border)] bg-[color:var(--surface)] p-3">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <p className="text-[11px] font-bold text-[color:var(--foreground)]">PPE Analysis</p>
+          <span className={`chip ${ppeTone}`}>{ppeAssessment.headline}</span>
+        </div>
+        <p className="text-[11px] text-[color:var(--muted)] mt-1.5 leading-relaxed">{ppeAssessment.detail}</p>
+        {ppe.annotated_image_url && <div className="mt-2"><EvidenceLink href={ppe.annotated_image_url} label="View PPE analysis" /></div>}
+      </div>
+    )}
+
+    {forensics.analysis_type && (
+      <div className="mt-3 rounded-lg border border-[color:var(--border)] bg-[color:var(--surface)] p-3">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <p className="text-[11px] font-bold text-[color:var(--foreground)]">Image Integrity</p>
+          <span className={`chip ${item.integrity_status === "AUTHENTIC" ? "chip-success" : item.integrity_status === "SUSPECT" ? "chip-warning" : "chip-muted"}`}>{item.integrity_status || "—"}</span>
+        </div>
+        <p className="text-[11px] text-[color:var(--muted)] mt-1.5">Tampering score: <span className="font-mono text-[color:var(--foreground)]">{displayValue(forensics.tampering_score)}</span></p>
+        {forensics.ela_image_url && <div className="mt-2"><EvidenceLink href={forensics.ela_image_url} label="View ELA overlay" /></div>}
+      </div>
+    )}
+
+    {satellite.data_source && (
+      <div className="mt-3 rounded-lg border border-[color:var(--border)] bg-[color:var(--surface)] p-3">
+        <p className="text-[11px] font-bold text-[color:var(--foreground)]">Provider: <span className="font-mono">{displayValue(satellite.data_source)}</span></p>
+        <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[10px] text-[color:var(--muted)]">
+          {satellite.current_scene_id && <SatelliteFact label="Scene" value={displayValue(satellite.current_scene_id)} />}
+          {satellite.current_observation_date && <SatelliteFact label="Acquired" value={displayValue(satellite.current_observation_date)} />}
+          {satellite.baseline_scene_id && <SatelliteFact label="Baseline scene" value={displayValue(satellite.baseline_scene_id)} />}
+          {satellite.baseline_observation_date && <SatelliteFact label="Baseline acquired" value={displayValue(satellite.baseline_observation_date)} />}
+          {satellite.bbox && <SatelliteFact label="AOI" value={arrayValue(satellite.bbox).map(displayValue).join(", ")} />}
+          {satellite.scanned_at && <SatelliteFact label="Observed at" value={displayValue(satellite.scanned_at)} />}
+          {satellite.observation_mode && <SatelliteFact label="Mode" value={displayValue(satellite.observation_mode)} />}
+        </dl>
+        {Object.keys(satelliteImages).length > 0 && <div className="mt-2"><EvidenceLinks images={satelliteImages} /></div>}
+      </div>
+    )}
+
+    {item.analysis_error && (
+      <p className="mt-3 text-[11px] text-[color:var(--danger)] bg-[color:var(--danger-soft)] border border-[color:var(--danger)]/20 rounded-lg p-2.5">{item.analysis_error}</p>
+    )}
+    {item.file_url && <div className="mt-3"><EvidenceLink href={item.file_url} label="View evidence file" /></div>}
+  </article>;
 }
 
 function SatelliteFact({ label, value }: { label: string; value: string }) {
   if (!value) return null;
-  return <div><dt className="text-[8px] uppercase tracking-wider opacity-60">{label}</dt><dd className="break-all">{value}</dd></div>;
+  return <div><dt className="text-[9px] uppercase tracking-widest text-[color:var(--muted-2)]">{label}</dt><dd className="mt-0.5 break-all font-mono text-[color:var(--foreground)]">{value}</dd></div>;
 }
 
 function EvidenceWorkspace({
@@ -2880,10 +3035,10 @@ function EvidenceWorkspace({
   onImportSatellite: (refresh?: boolean) => Promise<void>;
 }) {
   if (loading) {
-    return <div className="p-8 text-xs text-[color:var(--muted)] flex items-center justify-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Loading project evidence…</div>;
+    return <div className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-10 flex items-center justify-center gap-3 text-xs text-[color:var(--muted)]"><Loader2 className="w-4 h-4 animate-spin text-[color:var(--primary)]" /> Loading project evidence…</div>;
   }
   if (error) {
-    return <div className="p-8 text-center"><p className="text-xs text-red-400">{error}</p><button onClick={onRefresh} className="mt-2 text-xs text-[color:var(--primary)] hover:underline">Retry evidence</button></div>;
+    return <div className="rounded-2xl border border-[color:var(--danger)]/30 bg-[color:var(--danger-soft)] p-6 text-center"><p className="text-xs text-[color:var(--danger)]">{error}</p><button onClick={onRefresh} className="mt-3 btn btn-secondary text-xs">Retry evidence</button></div>;
   }
   if (!summary) {
     return <div className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-8 text-center text-xs text-[color:var(--muted)]">No evidence summary has been loaded.</div>;
@@ -2905,14 +3060,50 @@ function EvidenceWorkspace({
     provenance: { source: "SQL:progress_claims", linkage: "CYCLE_FOREIGN_KEY" },
   } : modules.progress_claim;
 
+  // Multi-source evidence overview counts
+  const evidenceItems = cycle?.evidence || [];
+  const counts = {
+    field: evidenceItems.filter((i) => i.evidence_type === "FIELD_PROGRESS").length,
+    safety: evidenceItems.filter((i) => i.evidence_type === "SAFETY_PHOTO").length,
+    satellite: evidenceItems.filter((i) => i.evidence_type === "SATELLITE_OBSERVATION").length,
+    documents: evidenceItems.filter((i) => i.evidence_type === "SUPPORTING_DOCUMENT").length,
+  };
+  const sourcesPresent = (counts.field > 0 ? 1 : 0) + (counts.safety > 0 ? 1 : 0) + (counts.satellite > 0 ? 1 : 0) + (counts.documents > 0 ? 1 : 0);
+
   return (
-    <div className="space-y-5">
-      <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5">
-        <div className="flex items-start justify-between gap-4">
-          <div><h2 className="text-sm font-bold">Evidence</h2><p className="text-[10px] text-[color:var(--muted)] mt-1">Execution evidence linked to {summary.project.name}{summary.selected_dpr_id ? ` · DPR ${summary.selected_dpr_id}` : ""}</p></div>
-          <button onClick={onRefresh} className="p-1.5 text-[color:var(--muted)] hover:text-[color:var(--foreground)]"><RefreshCw className="w-3.5 h-3.5" /></button>
+    <div data-testid="evidence-workspace" className="space-y-5">
+      <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6">
+        <div className="flex items-start justify-between gap-4 flex-wrap">
+          <div className="min-w-0">
+            <h2 className="text-lg font-bold text-[color:var(--foreground)]">Evidence</h2>
+            <p className="text-xs text-[color:var(--muted)] mt-1 leading-relaxed max-w-2xl">
+              Multi-source evidence for {summary.project.name}{summary.selected_dpr_id ? ` · DPR ${summary.selected_dpr_id}` : ""}. Each artifact is analysed on upload and becomes available to verification once analysis completes.
+            </p>
+          </div>
+          <button data-testid="evidence-refresh-button" onClick={onRefresh} className="btn btn-ghost p-2" aria-label="Refresh evidence"><RefreshCw className="w-3.5 h-3.5" /></button>
         </div>
-        <p className="mt-3 text-xs text-[color:var(--muted)]">Evidence submitted against the current assurance cycle. Each artifact is analysed on upload and becomes available to verification once analysis completes.</p>
+        <div className="mt-5 grid grid-cols-2 md:grid-cols-5 gap-3">
+          <div className="rounded-xl border border-[color:var(--border)] bg-[color:var(--surface-2)] p-3">
+            <p className="text-[9px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Independent sources</p>
+            <p className="mt-1.5 text-2xl font-extrabold metric-value text-[color:var(--foreground)]">{sourcesPresent}<span className="text-sm text-[color:var(--muted-2)] font-semibold"> / 4</span></p>
+          </div>
+          <div className="rounded-xl border border-[color:var(--border)] bg-[color:var(--surface-2)] p-3">
+            <p className="text-[9px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Field</p>
+            <p className="mt-1.5 text-2xl font-extrabold metric-value text-[color:var(--foreground)]">{counts.field}</p>
+          </div>
+          <div className="rounded-xl border border-[color:var(--border)] bg-[color:var(--surface-2)] p-3">
+            <p className="text-[9px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Safety</p>
+            <p className="mt-1.5 text-2xl font-extrabold metric-value text-[color:var(--foreground)]">{counts.safety}</p>
+          </div>
+          <div className="rounded-xl border border-[color:var(--border)] bg-[color:var(--surface-2)] p-3">
+            <p className="text-[9px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Satellite</p>
+            <p className="mt-1.5 text-2xl font-extrabold metric-value text-[color:var(--foreground)]">{counts.satellite}</p>
+          </div>
+          <div className="rounded-xl border border-[color:var(--border)] bg-[color:var(--surface-2)] p-3">
+            <p className="text-[9px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Documents</p>
+            <p className="mt-1.5 text-2xl font-extrabold metric-value text-[color:var(--foreground)]">{counts.documents}</p>
+          </div>
+        </div>
       </section>
 
       {cycle && <CanonicalEvidenceSubmission cycle={cycle} role={role} satelliteAvailable onAddEvidence={onAddEvidence} onImportSatellite={onImportSatellite} />}
