@@ -85,3 +85,6 @@ backend/static/scan_*.pdf
 !backend/samples/*.pdf
 !backend/satellite_cache/*.png
 !backend/satellite_cache/*.json
+*.env
+credentials.json
+.credentials
