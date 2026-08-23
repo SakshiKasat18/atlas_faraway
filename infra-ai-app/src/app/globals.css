@@ -1,24 +1,25 @@
 @import "tailwindcss";
 
 :root {
-  --background: #050505;
-  --surface: rgba(15, 15, 15, 0.6);
-  --surface-2: rgba(20, 20, 20, 0.7);
-  --surface-3: rgba(30, 30, 30, 0.8);
-  --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.15);
-  --foreground: #f0f0f0;
-  --muted: #888888;
-  --muted-2: #555555;
-  --primary: #00e5ff;
-  --primary-hover: #00c4db;
-  --primary-soft: rgba(0, 229, 255, 0.12);
-  --success: #00ff88;
-  --success-soft: rgba(0, 255, 136, 0.12);
-  --warning: #ffb800;
-  --warning-soft: rgba(255, 184, 0, 0.12);
-  --danger: #ff3366;
-  --danger-soft: rgba(255, 51, 102, 0.12);
+  --background: #fafaf8;
+  --surface: #ffffff;
+  --surface-2: #f4f4f0;
+  --surface-3: #ecece7;
+  --border: #e5e5e2;
+  --border-strong: #cfcfca;
+  --foreground: #1a1a1a;
+  --muted: #62625d;
+  --muted-2: #8d8d86;
+  --primary: #1e5128;
+  --primary-hover: #163d1e;
+  --primary-soft: #e8f1e9;
+  --success: #1e5128;
+  --success-soft: #e8f1e9;
+  --warning: #b45309;
+  --warning-soft: #fff4df;
+  --danger: #b42318;
+  --danger-soft: #fff0ef;
+  --info: #2563eb;
 }
 
 @theme inline {
@@ -36,7 +37,7 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-danger: var(--danger);
-  --font-sans: var(--font-outfit), system-ui, sans-serif;
+  --font-sans: var(--font-jakarta), system-ui, sans-serif;
 }
 
 body {
@@ -44,26 +45,21 @@ body {
   color: var(--foreground);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
-  background-image: radial-gradient(circle at 50% -20%, rgba(0, 229, 255, 0.05), transparent 60%),
-                    linear-gradient(rgba(255, 255, 255, 0.015) 1px, transparent 1px),
-                    linear-gradient(90deg, rgba(255, 255, 255, 0.015) 1px, transparent 1px);
-  background-size: 100% 100%, 32px 32px, 32px 32px;
+  background-image: radial-gradient(circle at 85% -10%, rgba(30, 81, 40, 0.07), transparent 32%),
+                    linear-gradient(120deg, rgba(255,255,255,0.8), transparent 46%);
 }
 
 .surface {
   background: var(--surface);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border);
-  border-radius: 1rem;
-  box-shadow: 0 4px 24px -4px rgba(0,0,0,0.5);
+  border-radius: 0.875rem;
+  box-shadow: 0 8px 24px -20px rgba(26, 26, 26, 0.35);
 }
 .surface-elev {
-  background: var(--surface-2);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 1rem;
+  border-radius: 0.75rem;
+  box-shadow: 0 8px 24px -20px rgba(26, 26, 26, 0.35);
 }
 
 .chip {
@@ -72,11 +68,11 @@ body {
   font-size: 0.6875rem; font-weight: 600;
   letter-spacing: 0.04em; text-transform: uppercase;
 }
-.chip-success { background: var(--success-soft); color: var(--success); border: 1px solid rgba(34,197,94,0.32); }
-.chip-warning { background: var(--warning-soft); color: var(--warning); border: 1px solid rgba(245,158,11,0.38); }
-.chip-danger  { background: var(--danger-soft); color: var(--danger); border: 1px solid rgba(239,68,68,0.4); }
-.chip-info    { background: var(--primary-soft); color: var(--primary); border: 1px solid rgba(59,130,246,0.4); }
-.chip-muted   { background: rgba(255,255,255,0.04); color: var(--muted); border: 1px solid var(--border); }
+.chip-success { background: var(--success-soft); color: var(--success); border: 1px solid #b9d4bc; }
+.chip-warning { background: var(--warning-soft); color: var(--warning); border: 1px solid #f1d19b; }
+.chip-danger  { background: var(--danger-soft); color: var(--danger); border: 1px solid #efc1bd; }
+.chip-info    { background: #edf3ff; color: var(--info); border: 1px solid #c6d7ff; }
+.chip-muted   { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); }
 
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem;
@@ -115,6 +111,13 @@ body {
 
 .metric-value { font-variant-numeric: tabular-nums; }
 
+/* Preserve semantic status colors while moving the product from dark UI to warm white. */
+.text-green-400 { color: #1e5128 !important; }
+.text-amber-400 { color: #b45309 !important; }
+.text-blue-400 { color: #1d4ed8 !important; }
+.text-red-400 { color: #b42318 !important; }
+.bg-\[color\:var\(--primary\)\].text-black { color: #ffffff !important; }
+
 .input, select, textarea {
   background: var(--surface-2);
   border: 1px solid var(--border);
@@ -126,6 +129,17 @@ body {
   transition: border-color 120ms;
 }
 .input:focus, select:focus, textarea:focus { border-color: var(--primary); }
+
+button, a, input, select, textarea { outline-offset: 3px; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--info); }
+
+@media (max-width: 900px) {
+  .atlas-workspace-scroll { overflow-x: auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
 
 .skeleton {
   background: linear-gradient(90deg, var(--surface-2), var(--surface-3), var(--surface-2));

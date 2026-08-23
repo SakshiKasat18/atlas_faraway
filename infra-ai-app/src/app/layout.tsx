@@ -1,15 +1,15 @@
 import type { Metadata } from "next";
-import { Outfit } from "next/font/google";
+import { Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 
-const outfit = Outfit({
-  variable: "--font-outfit",
+const jakarta = Plus_Jakarta_Sans({
+  variable: "--font-jakarta",
   subsets: ["latin"],
 });
 
 export const metadata: Metadata = {
-  title: "ATLAS ASSURANCE • Autonomous Assurance",
-  description: "Atlas Assurance continuously verifies infrastructure projects through satellite evidence, document intelligence, field monitoring, and contractor reliability — closing the loop between detection, accountability, and prevention.",
+  title: "Atlas Assurance | Infrastructure Governance",
+  description: "From what was promised to what was observed, assessed and decided.",
   keywords: ["infrastructure assurance", "governance", "DPR analysis", "satellite monitoring", "procurement intelligence"],
   openGraph: {
     title: "ATLAS ASSURANCE",
@@ -26,7 +26,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${outfit.variable} h-full antialiased`}>
+    <html lang="en" className={`${jakarta.variable} h-full antialiased`}>
       <body className="min-h-full font-sans bg-background text-foreground">{children}</body>
     </html>
   );

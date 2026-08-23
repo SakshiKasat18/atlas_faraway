@@ -33,7 +33,7 @@ for idx, r in enumerate(results):
             with open(img_path, "wb") as f: f.write(response.content)
             downloaded_images.append(img_path)
             print(f"Downloaded: {img_path}")
-    except: pass
+    except Exception: pass
 
 print("Loading model...")
 model = YOLO("/Users/sumitdas/Desktop/InfraAI/backend/models/Hexmon-yolov8m-ppe.pt")
@@ -81,7 +81,7 @@ for idx, img_path in enumerate(downloaded_images):
             if ratio_alerts: report_lines.append(f"*   **🚨 VIOLATIONS:** {', '.join(ratio_alerts)}")
             else: report_lines.append("*   **✅ Status:** Compliant")
             report_lines.append("---")
-    except: pass
+    except Exception: pass
 
 with open(os.path.join(ARTIFACTS_DIR, "indian_test_report.md"), "w") as f:
     f.write("\n".join(report_lines))

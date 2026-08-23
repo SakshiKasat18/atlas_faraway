@@ -4,7 +4,7 @@
  * All calls target /api/v1/ and inject JWT Bearer tokens as required.
  */
 
-const ATLAS_ORIGIN = process.env.NEXT_PUBLIC_API_BASE || "http://127.0.0.1:8000";
+const ATLAS_ORIGIN = process.env.NEXT_PUBLIC_API_BASE as string;
 const ATLAS_BASE = ATLAS_ORIGIN + "/api/v1";
 
 export function atlasAssetUrl(path: string | null | undefined): string | null {

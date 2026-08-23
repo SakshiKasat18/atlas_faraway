@@ -1,0 +1,69 @@
+{
+  "summary": "Tested Atlas landing page at 1440px and mobile width, demo auth attempt, source integration configuration, frontend build/lint, and existing satellite unit tests. Landing presentation and responsive role cards pass; live auth and all backend-driven workspace flows are blocked by service/configuration failures.",
+  "backend_issues": {
+    "critical": [
+      {
+        "endpoint": "http://127.0.0.1:8001/*",
+        "issue": "Supervisor starts `uvicorn server:app`, but the repository exposes backend/main.py and no server module. Port 8001 refuses connections, so auth, projects, lifecycle, evidence, verification, findings, decisions, reports, journey, and audit APIs cannot be tested or used.",
+        "priority": "CRITICAL"
+      }
+    ],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "AtlasDashboard",
+        "issue": "Dashboard contains approximately 64 interactive controls but no data-testid attributes; this fails the requested practical testability/accessibility contract and makes critical workspace flows brittle to automate.",
+        "selector": "AtlasDashboard button, input, select, textarea, a",
+        "priority": "HIGH"
+      }
+    ],
+    "integration_issues": [
+      {
+        "flow": "Authority demo login",
+        "issue": "The browser called http://127.0.0.1:8000/api/v1/auth/demo-login and received ERR_CONNECTION_REFUSED. atlasApi.ts defaults to a hardcoded port 8000 because infra-ai-app/.env is absent, while supervisor is configured for backend port 8001.",
+        "affected_selectors": ["[data-testid=role-authority-button]", "[data-testid=auth-error]"]
+      },
+      {
+        "flow": "Project list and workspace lifecycle navigation",
+        "issue": "Not reachable after login because the API origin/backend service is unavailable; project loading, DPR, baseline, approval, execution, evidence, verification, finding, decision, report, journey, and audit data-driven flows remain unverified.",
+        "affected_selectors": ["AtlasDashboard project and workflow controls"]
+      }
+    ],
+    "design_issues": [
+      {
+        "screen": "AtlasDashboard source review",
+        "issues": ["Several dashboard status/role styles still use dark-theme text colors such as text-amber-400, text-green-400, text-blue-400 and text-black on the dark green primary button. On the new warm-white theme these are likely low-contrast or unreadable; verify after backend is restored."]
+      }
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_satellite_quality.py",
+    "/tmp/satellite-quality.xml"
+  ],
+  "action_items": [
+    "Fix supervisor backend command/module path so main:app serves on port 8001.",
+    "Provide the frontend API environment variable for the working backend origin; remove the hardcoded 8000 fallback for this deployment.",
+    "Add unique data-testid attributes to dashboard navigation, project selection, forms, uploads, lifecycle actions, and report controls.",
+    "Review dashboard status/button color contrast after a logged-in workspace is available.",
+    "Re-run full authenticated workspace coverage after service and origin fixes."
+  ],
+  "critical_code_review_comments": [
+    "infra-ai-app/src/lib/atlasApi.ts uses NEXT_PUBLIC_API_BASE with a hardcoded http://127.0.0.1:8000 fallback, contrary to the environment-only URL requirement and incompatible with the configured 8001 backend.",
+    "Supervisor configuration points frontend at obsolete /app/frontend and backend at server:app; deployment configuration is not aligned with the actual repository paths.",
+    "Dashboard code is a single approximately 3,000-line component and mixes presentation, workflow forms, and API orchestration; split before further feature work to reduce regression risk."
+  ],
+  "updated_files": [
+    "/app/test_reports/iteration_1.json"
+  ],
+  "success_rate": {
+    "backend": "100% unit tests (36/36); 0% live API availability",
+    "frontend": "100% landing checks (desktop/mobile); 0% authenticated integration coverage"
+  },
+  "seed_data_creation": "None. No database mutation was performed.",
+  "retest_needed": true,
+  "should_call_test_agent_after_fix": true,
+  "context_for_next_testing_agent": "Landing page at port 3001 passed desktop and mobile checks. Demo role login was attempted once and failed with ERR_CONNECTION_REFUSED to port 8000. Backend port 8001 is down because supervisor imports nonexistent server:app. Credentials file /app/memory/test_credentials.md was missing; review request supplied demo credentials but they were not used because demo login endpoint was unreachable.",
+  "rca of the issue": "The frontend integration failure is configuration plus service startup: atlasApi.ts constructs NEXT_PUBLIC_API_BASE + /api/v1 and falls back to 127.0.0.1:8000; no .env exists in infra-ai-app, so browser requests port 8000. Separately, supervisor launches `server:app` from /app/backend, but only main.py exists, so uvicorn exits and port 8001 is unavailable. Align supervisor module/path and frontend environment origin, then retest authentication and all persisted workspace flows."
+}

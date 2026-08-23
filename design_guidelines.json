@@ -1,0 +1,41 @@
+{
+  "project_name": "Atlas Assurance",
+  "theme": "Light Professional Interface for Infrastructure Governance (Warm white backgrounds #FAFAF8, charcoal text #1A1A1A, restrained green #1E5128, amber/orange warnings #D97706, muted blue #2563EB, neutral borders, light shadows, generous whitespace)",
+  "typography": {
+    "heading_font": "Plus Jakarta Sans / Inter",
+    "body_font": "Inter / System Sans",
+    "hierarchy": {
+      "h1": "text-4xl sm:text-5xl font-extrabold tracking-tight text-gray-900",
+      "h2": "text-2xl sm:text-3xl font-bold tracking-tight text-gray-900",
+      "h3": "text-xl font-semibold text-gray-900",
+      "body": "text-base text-gray-700 leading-relaxed",
+      "small": "text-sm text-gray-500 font-medium"
+    }
+  },
+  "colors": {
+    "background": "#FAFAF8",
+    "card_background": "#FFFFFF",
+    "text_primary": "#1A1A1A",
+    "text_muted": "#525252",
+    "border_color": "#E5E5E2",
+    "brand_primary": "#1E5128",
+    "brand_accent": "#2563EB",
+    "warning_accent": "#D97706",
+    "danger_accent": "#DC2626"
+  },
+  "components": [
+    "LandingRoleSelection",
+    "WorkspaceShell",
+    "ProjectJourneyTimeline",
+    "DprBaselineApproval",
+    "ExecutionEvidenceSatellite",
+    "VerificationCorroboration",
+    "FindingsDecisionReport",
+    "AuditTrailLedger"
+  ],
+  "accessibility": {
+    "contrast_ratio": "WCAG AA compliant (>4.5:1 for normal text, >3:1 for large text)",
+    "interactive_states": "Explicit hover:bg-emerald-800 hover:text-white and focus ring indicators",
+    "motion": "Respects prefers-reduced-motion"
+  }
+}

@@ -38,9 +38,9 @@ const PERSONAS = [
     title: "Authority",
     subtitle: "Chief Engineer",
     org: "Registered Project Authority",
-    color: "from-amber-500/20 to-amber-600/10 border-amber-500/30 hover:border-amber-400/60",
-    badge: "bg-amber-500/10 text-amber-400 border-amber-500/20",
-    iconColor: "text-amber-400",
+    color: "from-amber-50 to-white border-amber-200 hover:border-amber-400",
+    badge: "bg-amber-50 text-amber-800 border-amber-200",
+    iconColor: "text-amber-700",
     description: "Full access · Create projects · Approve baselines",
   },
   {
@@ -49,9 +49,9 @@ const PERSONAS = [
     title: "Contractor",
     subtitle: "EPC Contractor",
     org: "Registered EPC Organization",
-    color: "from-blue-500/20 to-blue-600/10 border-blue-500/30 hover:border-blue-400/60",
-    badge: "bg-blue-500/10 text-blue-400 border-blue-500/20",
-    iconColor: "text-blue-400",
+    color: "from-blue-50 to-white border-blue-200 hover:border-blue-400",
+    badge: "bg-blue-50 text-blue-800 border-blue-200",
+    iconColor: "text-blue-700",
     description: "Upload DPRs · Process documents · View baseline",
   },
   {
@@ -60,9 +60,9 @@ const PERSONAS = [
     title: "Inspector",
     subtitle: "Field Inspector",
     org: "Registered Inspection Organization",
-    color: "from-green-500/20 to-green-600/10 border-green-500/30 hover:border-green-400/60",
-    badge: "bg-green-500/10 text-green-400 border-green-500/20",
-    iconColor: "text-green-400",
+    color: "from-emerald-50 to-white border-emerald-200 hover:border-emerald-400",
+    badge: "bg-emerald-50 text-emerald-800 border-emerald-200",
+    iconColor: "text-emerald-700",
     description: "View projects · Review approved baselines",
   },
 ] as const;
@@ -125,18 +125,20 @@ export function AtlasAuth({ onAuthenticated }: Props) {
   };
 
   return (
-    <div className="min-h-screen bg-[color:var(--surface)] flex flex-col items-center justify-center p-6">
-      <div className="w-full max-w-2xl">
+    <div data-testid="atlas-auth-screen" className="min-h-screen bg-[color:var(--background)] flex flex-col items-center justify-center p-6 relative overflow-hidden">
+      <div className="absolute -right-24 -top-28 h-80 w-80 rounded-full bg-emerald-100/60 blur-3xl" aria-hidden="true" />
+      <div className="w-full max-w-5xl relative">
 
         {/* Header */}
         <div className="text-center mb-10">
-          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-gradient-to-br from-[color:var(--primary)]/20 to-indigo-500/10 border border-[color:var(--primary)]/20 mb-5 shadow-xl shadow-[color:var(--primary)]/10">
-            <ShieldCheck className="w-8 h-8 text-[color:var(--primary)]" />
+          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-[color:var(--primary)] mb-5 shadow-xl shadow-emerald-900/15">
+            <ShieldCheck className="w-8 h-8 text-white" />
           </div>
-          <h1 className="text-3xl font-bold tracking-tight">Atlas Assurance</h1>
+          <h1 data-testid="atlas-auth-title" className="text-4xl sm:text-5xl font-extrabold tracking-tight">Atlas Assurance</h1>
           <p className="text-sm text-[color:var(--muted)] mt-2 leading-relaxed">
-            Infrastructure assurance and project compliance platform.
+            Infrastructure project assurance, evidence and governance.
           </p>
+          <p className="text-sm text-[color:var(--muted)] mt-2">From what was promised to what was observed, assessed and decided.</p>
 
           {/* Lifecycle strip */}
           <div className="flex items-center justify-center gap-1.5 mt-5 flex-wrap">
@@ -152,7 +154,7 @@ export function AtlasAuth({ onAuthenticated }: Props) {
         </div>
 
         {/* Role selection */}
-        <div className="mb-2">
+        <div data-testid="role-selection" className="mb-2">
           <p className="text-center text-[11px] font-bold uppercase tracking-widest text-[color:var(--muted)] mb-4">
             Select Your Role to Continue
           </p>
@@ -163,9 +165,10 @@ export function AtlasAuth({ onAuthenticated }: Props) {
               return (
                 <button
                   key={persona.role}
+                  data-testid={`role-${persona.role.toLowerCase()}-button`}
                   onClick={() => handleRoleSignIn(persona.role)}
                   disabled={loadingRole !== null}
-                  className={`relative flex flex-col items-center text-center p-5 rounded-2xl border bg-gradient-to-b ${persona.color} transition-all duration-200 disabled:opacity-60 group cursor-pointer`}
+                  className={`relative flex flex-col items-center text-center p-6 rounded-2xl border bg-gradient-to-b ${persona.color} transition-all duration-200 disabled:opacity-60 group cursor-pointer shadow-sm hover:-translate-y-1 hover:shadow-lg`}
                 >
                   <div className={`w-12 h-12 rounded-xl bg-black/20 flex items-center justify-center mb-3 group-hover:scale-105 transition-transform`}>
                     {isLoading
@@ -190,13 +193,14 @@ export function AtlasAuth({ onAuthenticated }: Props) {
         {error && (
           <div className="mt-4 flex items-start gap-2 px-3 py-2.5 bg-[color:var(--danger)]/10 border border-[color:var(--danger)]/20 rounded-xl">
             <AlertTriangle className="w-3.5 h-3.5 text-[color:var(--danger)] shrink-0 mt-0.5" />
-            <p className="text-xs text-[color:var(--danger)]">{error}</p>
+            <p data-testid="auth-error" className="text-xs text-[color:var(--danger)]">{error}</p>
           </div>
         )}
 
         {/* Manual auth (collapsed by default) */}
         <div className="mt-6">
           <button
+            data-testid="manual-auth-toggle"
             onClick={() => { setShowManual(!showManual); setError(null); }}
             className="w-full flex items-center justify-center gap-1.5 text-[11px] font-semibold text-[color:var(--muted)] hover:text-[color:var(--foreground)] transition-colors py-2"
           >
@@ -210,6 +214,7 @@ export function AtlasAuth({ onAuthenticated }: Props) {
               <div className="flex rounded-xl bg-[color:var(--surface-2)] p-1 mb-4 border border-[color:var(--border)]">
                 <button
                   type="button"
+                  data-testid="auth-mode-login-button"
                   onClick={() => { setAuthMode("login"); setError(null); }}
                   className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
                     authMode === "login"
@@ -221,6 +226,7 @@ export function AtlasAuth({ onAuthenticated }: Props) {
                 </button>
                 <button
                   type="button"
+                  data-testid="auth-mode-register-button"
                   onClick={() => { setAuthMode("register"); setError(null); }}
                   className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
                     authMode === "register"
@@ -240,6 +246,7 @@ export function AtlasAuth({ onAuthenticated }: Props) {
                       <div className="relative">
                         <User className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[color:var(--muted)]" />
                         <input
+                          data-testid="register-full-name-input"
                           type="text" required value={fullName} onChange={(e) => setFullName(e.target.value)}
                           placeholder="Er. Rajesh Sharma"
                           className="w-full pl-9 pr-3 py-2.5 text-sm bg-[color:var(--surface-2)] border border-[color:var(--border)] rounded-xl focus:outline-none focus:border-[color:var(--primary)] transition-colors"
@@ -251,6 +258,7 @@ export function AtlasAuth({ onAuthenticated }: Props) {
                       <div className="space-y-1.5">
                         <label className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Role</label>
                         <select
+                          data-testid="register-role-select"
                           value={regRole}
                           onChange={(e) => setRegRole(e.target.value as "CONTRACTOR" | "INSPECTOR")}
                           className="w-full px-3 py-2.5 text-sm bg-[color:var(--surface-2)] border border-[color:var(--border)] rounded-xl focus:outline-none focus:border-[color:var(--primary)] transition-colors"
@@ -265,6 +273,7 @@ export function AtlasAuth({ onAuthenticated }: Props) {
                         <div className="relative">
                           <Building className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[color:var(--muted)]" />
                           <input
+                            data-testid="register-organization-input"
                             type="text" value={organization} onChange={(e) => setOrganization(e.target.value)}
                             placeholder="Organization name"
                             className="w-full pl-9 pr-3 py-2.5 text-sm bg-[color:var(--surface-2)] border border-[color:var(--border)] rounded-xl focus:outline-none focus:border-[color:var(--primary)] transition-colors"
@@ -280,6 +289,7 @@ export function AtlasAuth({ onAuthenticated }: Props) {
                   <div className="relative">
                     <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[color:var(--muted)]" />
                     <input
+                      data-testid="auth-email-input"
                       type="email" required value={email} onChange={(e) => setEmail(e.target.value)}
                       placeholder="user@organization.gov.in"
                       className="w-full pl-9 pr-3 py-2.5 text-sm bg-[color:var(--surface-2)] border border-[color:var(--border)] rounded-xl focus:outline-none focus:border-[color:var(--primary)] transition-colors"
@@ -292,6 +302,7 @@ export function AtlasAuth({ onAuthenticated }: Props) {
                   <div className="relative">
                     <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[color:var(--muted)]" />
                     <input
+                      data-testid="auth-password-input"
                       type="password" required value={password} onChange={(e) => setPassword(e.target.value)}
                       placeholder="••••••••"
                       className="w-full pl-9 pr-3 py-2.5 text-sm bg-[color:var(--surface-2)] border border-[color:var(--border)] rounded-xl focus:outline-none focus:border-[color:var(--primary)] transition-colors"
@@ -301,7 +312,8 @@ export function AtlasAuth({ onAuthenticated }: Props) {
 
                 <button
                   type="submit" disabled={manualLoading}
-                  className="w-full flex items-center justify-center gap-2 py-2.5 bg-[color:var(--primary)] hover:bg-[color:var(--primary-hover)] disabled:opacity-60 text-black font-bold text-sm rounded-xl transition-colors cursor-pointer"
+                  data-testid="auth-submit-button"
+                  className="w-full flex items-center justify-center gap-2 py-2.5 bg-[color:var(--primary)] hover:bg-[color:var(--primary-hover)] disabled:opacity-60 text-white font-bold text-sm rounded-xl transition-colors cursor-pointer"
                 >
                   {manualLoading ? (
                     <Loader2 className="w-4 h-4 animate-spin" />

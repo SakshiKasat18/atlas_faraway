@@ -87,6 +87,7 @@ PPE_CONF_THRESHOLD = 0.40
 from api_router import router as core_atlas_router, seed_demo_users
 from assurance_router import router as assurance_router
 from database import engine, Base, SessionLocal
+from sqlalchemy.orm import Session
 import models
 
 app = FastAPI(title="Atlas Assurance Platform", version="2.0.0")

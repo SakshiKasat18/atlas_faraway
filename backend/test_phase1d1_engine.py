@@ -51,7 +51,6 @@ def init_db():
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from main import app
 from dpr_document import ProcessedPage, NormalizedTable, PageStatus
 from dpr_engine import (
     parse_document,

@@ -763,6 +763,7 @@ export function AtlasDashboard({ user, onLogout }: Props) {
             </div>
           </div>
           <button
+            data-testid="workspace-logout-button"
             onClick={onLogout}
             title="Sign out"
             className="p-1.5 rounded-lg text-[color:var(--muted)] hover:text-[color:var(--foreground)] hover:bg-[color:var(--surface-2)] transition-colors"
@@ -788,6 +789,7 @@ export function AtlasDashboard({ user, onLogout }: Props) {
             <p className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Projects</p>
             <div className="flex items-center gap-1.5">
               <button
+                data-testid="projects-refresh-button"
                 onClick={loadProjects}
                 title="Refresh projects"
                 className="p-1 text-[color:var(--muted)] hover:text-[color:var(--foreground)] transition-colors"
@@ -796,6 +798,7 @@ export function AtlasDashboard({ user, onLogout }: Props) {
               </button>
               {isAuthority && (
                 <button
+                  data-testid="new-project-button"
                   onClick={() => setShowCreateProj(true)}
                   title="Create Project"
                   className="flex items-center gap-1 text-[11px] font-bold text-[color:var(--primary)] hover:underline"
@@ -830,6 +833,7 @@ export function AtlasDashboard({ user, onLogout }: Props) {
               {projects.map((p) => (
                 <button
                   key={p.id}
+                  data-testid={`project-${p.id}-button`}
                   onClick={() => selectProject(p)}
                   className={`w-full text-left px-5 py-3 transition-colors border-l-2 ${
                     selectedProj?.id === p.id
@@ -859,7 +863,7 @@ export function AtlasDashboard({ user, onLogout }: Props) {
             const startsPhase = index === 0 || workflowStages[index - 1].phase !== item.phase;
             return <div key={item.key}>
               {startsPhase && <p className="px-3 pt-2 pb-1 text-[9px] font-bold uppercase tracking-widest text-[color:var(--muted)]/60">{item.phase}</p>}
-              <button onClick={() => enabled && setActiveTab(item.key)} disabled={!enabled} className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${activeTab === item.key ? "bg-[color:var(--primary)]/10 text-[color:var(--primary)]" : enabled ? "text-[color:var(--muted)] hover:text-[color:var(--foreground)] hover:bg-[color:var(--surface-2)]" : "text-[color:var(--muted)]/40 cursor-not-allowed"}`}>
+              <button data-testid={`workflow-${item.key}-button`} onClick={() => enabled && setActiveTab(item.key)} disabled={!enabled} className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${activeTab === item.key ? "bg-[color:var(--primary)]/10 text-[color:var(--primary)]" : enabled ? "text-[color:var(--muted)] hover:text-[color:var(--foreground)] hover:bg-[color:var(--surface-2)]" : "text-[color:var(--muted)]/40 cursor-not-allowed"}`}>
                 <Icon className="w-3.5 h-3.5 shrink-0" />
                 <span className="flex-1 text-left">{item.label}{item.key === "journey" && journeyEvents.length ? ` (${journeyEvents.length})` : ""}</span>
                 {item.complete && <Check className="w-3 h-3 text-green-400 shrink-0" />}
@@ -869,6 +873,7 @@ export function AtlasDashboard({ user, onLogout }: Props) {
 
           {isAuthority && (
             <button
+              data-testid="audit-trail-button"
               onClick={() => setActiveTab("audit")}
               className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
                 activeTab === "audit"
@@ -2201,14 +2206,26 @@ function AssuranceChain({ cycle }: { cycle: AtlasAssuranceCycle }) {
     { label: "Finding", actor: "Atlas", value: finding ? finding.status : cycle.verification ? "None raised" : null },
     { label: "Decision", actor: "Authority", value: decision ? decision.decision : null },
   ];
-  return <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5">
-    <h3 className="text-xs font-bold uppercase tracking-wider">Assurance Chain</h3>
-    <div className="mt-3 grid grid-cols-2 md:grid-cols-6 gap-2">
-      {steps.map((step) => <div key={step.label} className="p-2.5 rounded-xl border border-[color:var(--border)] bg-[color:var(--surface-2)]">
-        <p className="text-[8px] uppercase tracking-wider text-[color:var(--muted)]">{step.actor}</p>
-        <p className="text-[10px] font-bold mt-0.5">{step.label}</p>
-        <p className={`text-[10px] font-mono mt-1 ${step.value ? "" : "text-[color:var(--muted)] italic"}`}>{step.value || "Pending"}</p>
-      </div>)}
+  return <section data-testid="assurance-chain" className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5">
+    <div className="flex items-center justify-between gap-3">
+      <h3 className="text-xs font-bold uppercase tracking-widest text-[color:var(--muted)]">Assurance Chain</h3>
+      <p className="text-[10px] text-[color:var(--muted-2)]">Promise → Claim → Observation → Verification → Finding → Decision</p>
+    </div>
+    <div className="mt-4 flex items-stretch gap-1 overflow-x-auto scroll-thin">
+      {steps.map((step, i) => (
+        <div key={step.label} className="flex items-stretch gap-1 min-w-max">
+          <div className={`flex flex-col justify-between px-3.5 py-2.5 rounded-xl border min-w-[110px] ${
+            step.value ? "border-[color:var(--border-strong)] bg-[color:var(--surface-2)]" : "border-dashed border-[color:var(--border)] bg-[color:var(--surface)]"
+          }`}>
+            <p className="text-[8px] font-bold uppercase tracking-widest text-[color:var(--muted-2)]">{step.actor}</p>
+            <p className="text-[11px] font-bold text-[color:var(--foreground)] mt-0.5">{step.label}</p>
+            <p className={`text-[10px] font-mono mt-1 ${step.value ? "text-[color:var(--foreground)]" : "text-[color:var(--muted-2)] italic"}`}>{step.value || "Pending"}</p>
+          </div>
+          {i < steps.length - 1 && (
+            <div className="flex items-center px-0.5 text-[color:var(--border-strong)]"><ChevronRight className="w-3.5 h-3.5" /></div>
+          )}
+        </div>
+      ))}
     </div>
   </section>;
 }
@@ -2291,7 +2308,141 @@ function VerificationWorkspace({ cycle, onVerify }: { cycle: AtlasAssuranceCycle
   const verification = cycle.verification;
   const corroboration = cycle.corroboration;
   const run = async () => { setRunning(true); setError(null); try { await onVerify(); } catch (err: unknown) { setError(err instanceof Error ? err.message : "Verification failed"); } finally { setRunning(false); } };
-  return <div className="space-y-5"><WorkspaceHeading title="Verification" subtitle="Deterministic comparison of claim and structured observations" /><AssuranceChain cycle={cycle} /><section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6"><div className="grid grid-cols-2 md:grid-cols-4 gap-3"><EvidenceMetric label="Baseline" value={`${cycle.baseline_progress_pct}%`} /><EvidenceMetric label="Claim" value={`${cycle.claim.claimed_progress_pct}%`} /><EvidenceMetric label="Observed" value={verification?.observed_progress_pct != null ? `${verification.observed_progress_pct}%` : null} /><EvidenceMetric label="Difference" value={verification?.variance_pct != null ? `${verification.variance_pct} points` : null} /></div>{verification ? <div className="mt-4">{(() => { const verdict = verificationVerdict(verification); return <><div className="flex items-center gap-2 flex-wrap"><span className={`px-2 py-1 rounded-lg border text-xs font-bold ${verdict.tone}`}>{verdict.headline}</span><span className="text-[10px] font-mono text-[color:var(--muted)]">status: {verification.status}</span><AttributionTag actor="ATLAS" /></div><p className="text-xs text-[color:var(--muted)] mt-2">{verdict.explanation}</p><p className="text-xs text-[color:var(--muted)] mt-1">{verification.summary}</p></>; })()}</div> : <button onClick={() => void run()} disabled={running} className="mt-5 px-5 py-2.5 bg-[color:var(--primary)] text-black rounded-xl text-xs font-bold disabled:opacity-50">{running ? "Verifying…" : "Run Verification"}</button>}{error && <p className="mt-3 text-xs text-red-400">{error}</p>}</section><section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5"><h3 className="text-xs font-bold uppercase tracking-wider">Evidence Sufficiency</h3><div className="mt-3 space-y-2 text-xs"><SourceStatus label="Contractor claim" available /><SourceStatus label="Field progress observation" available={Boolean(cycle.evidence?.some((item) => item.evidence_type === "FIELD_PROGRESS"))} /><SourceStatus label="Satellite observation" available={Boolean(cycle.evidence?.some((item) => item.evidence_type === "SATELLITE_OBSERVATION"))} /><SourceStatus label="Safety evidence" available={Boolean(cycle.evidence?.some((item) => item.evidence_type === "SAFETY_PHOTO"))} /></div></section><ObservationBreakdown cycle={cycle} />{corroboration && <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5"><div className="flex items-center justify-between"><h3 className="text-xs font-bold uppercase tracking-wider">Corroboration <AttributionTag actor="ATLAS" /></h3><span className="px-2 py-1 rounded-lg border border-[color:var(--border)] text-[10px] font-bold">{corroboration.status}</span></div><p className="mt-3 text-xs">{CORROBORATION_MEANING[corroboration.status] || corroboration.summary}</p><p className="mt-2 text-xs text-[color:var(--muted)]">{corroboration.summary}</p><p className="mt-2 text-[10px] font-mono">Independent sources: {corroboration.source_types.join(", ") || "None"} · Confidence: {Math.round(corroboration.confidence * 100)}%</p></section>}</div>;
+
+  const claimPct = cycle.claim.claimed_progress_pct;
+  const observedPct = verification?.observed_progress_pct ?? null;
+  const variancePct = verification?.variance_pct ?? null;
+  const verdict = verification ? verificationVerdict(verification) : null;
+
+  // Verdict tone → light-theme chip
+  const verdictChip = (() => {
+    if (!verification) return "chip-muted";
+    const s = verification.status || "";
+    if (s === "VERIFIED") return "chip-success";
+    if (s === "INCONCLUSIVE" || s === "INSUFFICIENT_EVIDENCE") return "chip-info";
+    if (s === "REVIEW_REQUIRED") return "chip-warning";
+    return "chip-warning";
+  })();
+
+  return <div data-testid="verification-workspace" className="space-y-6">
+    <WorkspaceHeading title="Verification" subtitle="Deterministic comparison of claim against structured independent observations" />
+    <AssuranceChain cycle={cycle} />
+
+    {/* Headline comparison — the single most important visual on this screen */}
+    <section data-testid="verification-comparison" className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-8">
+      <div className="flex items-center justify-between gap-3 mb-6">
+        <div>
+          <p className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Claim vs Observed</p>
+          <p className="text-[11px] text-[color:var(--muted-2)] mt-1">Baseline reference: {cycle.baseline_progress_pct}% approved.</p>
+        </div>
+        <AttributionTag actor="ATLAS" />
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div data-testid="verification-claim" className="rounded-xl border border-[color:var(--border)] bg-[color:var(--surface-2)] p-5">
+          <p className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Contractor Claim</p>
+          <p className="mt-3 text-4xl font-extrabold metric-value text-[color:var(--foreground)]">{claimPct}<span className="text-xl text-[color:var(--muted-2)] ml-0.5">%</span></p>
+          <p className="mt-2 text-[11px] text-[color:var(--muted)]">Reported progress this cycle</p>
+        </div>
+        <div data-testid="verification-observed" className="rounded-xl border border-[color:var(--border)] bg-[color:var(--surface-2)] p-5">
+          <p className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Independently Observed</p>
+          <p className="mt-3 text-4xl font-extrabold metric-value text-[color:var(--foreground)]">
+            {observedPct != null ? <>{observedPct}<span className="text-xl text-[color:var(--muted-2)] ml-0.5">%</span></> : <span className="text-[color:var(--muted-2)]">—</span>}
+          </p>
+          <p className="mt-2 text-[11px] text-[color:var(--muted)]">Weighted evidence observation</p>
+        </div>
+        <div data-testid="verification-variance" className={`rounded-xl border p-5 ${
+          variancePct == null ? "border-[color:var(--border)] bg-[color:var(--surface-2)]" :
+          Math.abs(variancePct) >= 15 ? "border-[color:var(--warning)]/40 bg-[color:var(--warning-soft)]" :
+          Math.abs(variancePct) >= 5 ? "border-[color:var(--info)]/30 bg-[#edf3ff]" :
+          "border-[color:var(--success)]/30 bg-[color:var(--success-soft)]"
+        }`}>
+          <p className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Variance</p>
+          <p className="mt-3 text-4xl font-extrabold metric-value text-[color:var(--foreground)]">
+            {variancePct != null ? <>{variancePct > 0 ? "+" : ""}{variancePct}<span className="text-xl text-[color:var(--muted-2)] ml-0.5"> pts</span></> : <span className="text-[color:var(--muted-2)]">—</span>}
+          </p>
+          <p className="mt-2 text-[11px] text-[color:var(--muted)]">
+            Tolerance: ±{verification?.tolerance_pct ?? 5} pts
+          </p>
+        </div>
+      </div>
+
+      {verification && verdict ? (
+        <div data-testid="verification-verdict" className="mt-6 rounded-xl border border-[color:var(--border)] bg-[color:var(--surface-2)] p-5">
+          <div className="flex items-center flex-wrap gap-3">
+            <span className={`chip ${verdictChip}`}>{verdict.headline}</span>
+            <span className="text-[10px] font-mono text-[color:var(--muted)]">status: {verification.status}</span>
+          </div>
+          <p className="text-sm text-[color:var(--foreground)] mt-3 leading-relaxed">{verdict.explanation}</p>
+          {verification.summary && verification.summary !== verdict.explanation && (
+            <p className="text-xs text-[color:var(--muted)] mt-2 leading-relaxed">{verification.summary}</p>
+          )}
+        </div>
+      ) : (
+        <div className="mt-6 flex items-center gap-3">
+          <button data-testid="run-verification-button" onClick={() => void run()} disabled={running} className="btn btn-primary disabled:opacity-50">
+            {running ? "Verifying…" : "Run Verification"}
+          </button>
+          <p className="text-xs text-[color:var(--muted)]">Deterministic. Uses the persisted claim and evidence records.</p>
+        </div>
+      )}
+      {error && <p className="mt-3 text-xs text-[color:var(--danger)]">{error}</p>}
+    </section>
+
+    {/* Evidence sufficiency — quick trust check */}
+    <section data-testid="evidence-sufficiency" className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6">
+      <div className="flex items-center justify-between">
+        <h3 className="text-xs font-bold uppercase tracking-widest text-[color:var(--muted)]">Evidence Sufficiency</h3>
+        <p className="text-[11px] text-[color:var(--muted-2)]">Which independent sources contributed to this verification.</p>
+      </div>
+      <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-2">
+        <SourceStatus label="Contractor claim" available />
+        <SourceStatus label="Field progress observation" available={Boolean(cycle.evidence?.some((item) => item.evidence_type === "FIELD_PROGRESS"))} />
+        <SourceStatus label="Satellite observation" available={Boolean(cycle.evidence?.some((item) => item.evidence_type === "SATELLITE_OBSERVATION"))} />
+        <SourceStatus label="Safety evidence" available={Boolean(cycle.evidence?.some((item) => item.evidence_type === "SAFETY_PHOTO"))} />
+      </div>
+    </section>
+
+    <ObservationBreakdown cycle={cycle} />
+
+    {corroboration && (
+      <section data-testid="corroboration-panel" className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-2">
+            <h3 className="text-xs font-bold uppercase tracking-widest text-[color:var(--muted)]">Corroboration</h3>
+            <AttributionTag actor="ATLAS" />
+          </div>
+          <span className={`chip ${
+            corroboration.status === "CORROBORATED" ? "chip-success" :
+            corroboration.status === "INSUFFICIENT_EVIDENCE" ? "chip-muted" :
+            corroboration.status === "INCONCLUSIVE" ? "chip-info" :
+            "chip-warning"
+          }`}>{corroboration.status.replace(/_/g, " ")}</span>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="rounded-xl bg-[color:var(--surface-2)] border border-[color:var(--border)] p-4">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Independent sources</p>
+            <p className="mt-2 text-2xl font-extrabold metric-value">{corroboration.source_types.length}</p>
+            <p className="mt-1 text-[11px] text-[color:var(--muted)]">{corroboration.source_types.join(", ") || "None"}</p>
+          </div>
+          <div className="rounded-xl bg-[color:var(--surface-2)] border border-[color:var(--border)] p-4">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Confidence</p>
+            <p className="mt-2 text-2xl font-extrabold metric-value">{Math.round(corroboration.confidence * 100)}<span className="text-base text-[color:var(--muted-2)]">%</span></p>
+            <p className="mt-1 text-[11px] text-[color:var(--muted)]">Independent-source agreement</p>
+          </div>
+          <div className="rounded-xl bg-[color:var(--surface-2)] border border-[color:var(--border)] p-4 md:col-span-1">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Outcome meaning</p>
+            <p className="mt-2 text-xs leading-relaxed text-[color:var(--foreground)]">{CORROBORATION_MEANING[corroboration.status] || "—"}</p>
+          </div>
+        </div>
+
+        <p className="mt-4 text-[11px] text-[color:var(--muted)] leading-relaxed border-t border-[color:var(--border)] pt-3">
+          {corroboration.summary}
+        </p>
+      </section>
+    )}
+  </div>;
 }
 
 function ReverificationAction({ cycle, onVerify }: { cycle: AtlasAssuranceCycle | null; onVerify: () => Promise<void> }) {
@@ -2300,7 +2451,7 @@ function ReverificationAction({ cycle, onVerify }: { cycle: AtlasAssuranceCycle 
   const requested = cycle?.findings?.some((finding) => finding.status === "EVIDENCE_REQUESTED");
   if (!cycle || cycle.status !== "EVIDENCE_ADDED" || !requested || !cycle.verification) return null;
   const run = async () => { setLoading(true); setError(null); try { await onVerify(); } catch (err: unknown) { setError(err instanceof Error ? err.message : "Re-verification failed"); } finally { setLoading(false); } };
-  return <section className="rounded-2xl border border-[color:var(--primary)]/30 bg-[color:var(--primary)]/5 p-5"><h3 className="text-xs font-bold uppercase tracking-wider">Additional Evidence Received</h3><p className="text-xs text-[color:var(--muted)] mt-2">The Authority requested evidence and new evidence has been added. Re-run verification to update the current result and finding.</p><button onClick={() => void run()} disabled={loading} className="mt-3 px-4 py-2.5 bg-[color:var(--primary)] text-black rounded-xl text-xs font-bold disabled:opacity-50">{loading ? "Re-verifying…" : "Re-run Verification"}</button>{error && <p className="mt-2 text-xs text-red-400">{error}</p>}</section>;
+  return <section className="rounded-2xl border border-[color:var(--primary)]/25 bg-[color:var(--primary-soft)] p-5"><h3 className="text-xs font-bold uppercase tracking-widest text-[color:var(--muted)]">Additional Evidence Received</h3><p className="text-xs text-[color:var(--muted)] mt-2 leading-relaxed">The Authority requested evidence and new evidence has been added. Re-run verification to update the current result and finding.</p><button data-testid="rerun-verification-button" onClick={() => void run()} disabled={loading} className="mt-3 btn btn-primary disabled:opacity-50">{loading ? "Re-verifying…" : "Re-run Verification"}</button>{error && <p className="mt-2 text-xs text-[color:var(--danger)]">{error}</p>}</section>;
 }
 
 function CycleClosureControl({ cycle, role, onClose }: { cycle: AtlasAssuranceCycle | null; role: string; onClose: (reason: string) => Promise<void> }) {
@@ -2311,13 +2462,65 @@ function CycleClosureControl({ cycle, role, onClose }: { cycle: AtlasAssuranceCy
   const terminal = new Set(["CLOSED", "INCONCLUSIVE", "OVERRIDDEN", "RESOLVED"]);
   if (cycle.findings?.some((finding) => !terminal.has(finding.status))) return null;
   const submit = async (event: React.FormEvent) => { event.preventDefault(); setLoading(true); setError(null); try { await onClose(reason); setReason(""); } catch (err: unknown) { setError(err instanceof Error ? err.message : "Cycle closure failed"); } finally { setLoading(false); } };
-  return <form onSubmit={submit} className="rounded-2xl border border-green-500/30 bg-green-500/5 p-5"><h3 className="text-xs font-bold uppercase tracking-wider text-green-400">Close Assurance Cycle</h3><p className="text-xs text-[color:var(--muted)] mt-2">This verification has no unresolved finding. Record the Authority closure reason to complete the cycle.</p><textarea required rows={2} value={reason} onChange={(event) => setReason(event.target.value)} className="mt-3 w-full px-3 py-2 bg-[color:var(--surface-2)] border border-[color:var(--border)] rounded-lg text-xs" />{error && <p className="mt-2 text-xs text-red-400">{error}</p>}<button disabled={loading} className="mt-3 px-4 py-2.5 bg-green-600 text-white rounded-xl text-xs font-bold disabled:opacity-50">{loading ? "Closing…" : "Close Cycle"}</button></form>;
+  return <form onSubmit={submit} className="rounded-2xl border border-[color:var(--success)]/25 bg-[color:var(--success-soft)] p-5"><h3 className="text-xs font-bold uppercase tracking-widest text-[color:var(--success)]">Close Assurance Cycle</h3><p className="text-xs text-[color:var(--muted)] mt-2 leading-relaxed">This verification has no unresolved finding. Record the Authority closure reason to complete the cycle.</p><textarea data-testid="cycle-closure-reason-input" required rows={2} value={reason} onChange={(event) => setReason(event.target.value)} className="mt-3 w-full px-3 py-2 bg-[color:var(--surface)] border border-[color:var(--border)] rounded-lg text-xs" />{error && <p className="mt-2 text-xs text-[color:var(--danger)]">{error}</p>}<button data-testid="cycle-closure-submit-button" disabled={loading} className="mt-3 btn btn-primary disabled:opacity-50">{loading ? "Closing…" : "Close Cycle"}</button></form>;
 }
 
 function FindingWorkspace({ cycle }: { cycle: AtlasAssuranceCycle | null }) {
   const findings = cycle?.findings || [];
   if (!findings.length) return <UnavailableWorkspace title="No assurance finding" message="Verification has not produced a review finding for this cycle." />;
-  return <div className="space-y-5"><WorkspaceHeading title="Assurance Finding" subtitle="Persisted finding generated from verification evidence" />{cycle && <AssuranceChain cycle={cycle} />}{findings.map((finding) => <section key={finding.id} className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-6"><div className="flex items-start justify-between gap-3"><div><div className="flex items-center gap-2"><p className="text-[10px] uppercase font-bold text-[color:var(--muted)]">{finding.finding_type}</p><AttributionTag actor="ATLAS" /></div><h2 className="text-lg font-bold text-amber-400 mt-1">{finding.title}</h2></div><span className="px-2 py-1 rounded-lg border border-amber-500/30 text-[10px] font-bold">{finding.status}</span></div><p className="text-sm mt-4">{finding.summary}</p><div className="mt-4 grid grid-cols-2 md:grid-cols-3 gap-2"><EvidenceMetric label="Severity" value={finding.severity} /><EvidenceMetric label="Confidence" value={`${Math.round(finding.confidence * 100)}%`} /><EvidenceMetric label="Evidence items" value={finding.evidence_ids.length} /></div>{cycle?.verification && <p className="mt-4 text-[10px] text-[color:var(--muted)]">Basis: verification <span className="font-mono">{cycle.verification.status}</span>{cycle.corroboration ? <> · corroboration <span className="font-mono">{cycle.corroboration.status}</span></> : null}.</p>}<p className="mt-3 text-[10px] text-[color:var(--muted)] border-t border-amber-500/20 pt-3">Atlas raises this finding from a deterministic comparison of the claim against independent observations. It is a referral for human review, not a determination of wrongdoing — disposition rests with the Authority.</p></section>)}</div>;
+  return <div data-testid="finding-workspace" className="space-y-6">
+    <WorkspaceHeading title="Assurance Finding" subtitle="What Atlas observed, why it matters, and what the Authority should attend to" />
+    {cycle && <AssuranceChain cycle={cycle} />}
+    {findings.map((finding) => {
+      const sev = (finding.severity || "").toUpperCase();
+      const tone = sev === "HIGH" || sev === "CRITICAL"
+        ? { border: "border-[color:var(--danger)]/30", bg: "bg-[color:var(--danger-soft)]", chip: "chip-danger", heading: "text-[color:var(--danger)]" }
+        : sev === "LOW"
+        ? { border: "border-[color:var(--info)]/25", bg: "bg-[#edf3ff]", chip: "chip-info", heading: "text-[color:var(--info)]" }
+        : { border: "border-[color:var(--warning)]/30", bg: "bg-[color:var(--warning-soft)]", chip: "chip-warning", heading: "text-[color:var(--warning)]" };
+      return (
+        <section key={finding.id} data-testid={`finding-${finding.id}`} className={`rounded-2xl border ${tone.border} ${tone.bg} p-6`}>
+          <div className="flex items-start justify-between gap-3 flex-wrap">
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <p className="text-[10px] uppercase font-bold tracking-widest text-[color:var(--muted)]">{finding.finding_type.replace(/_/g, " ")}</p>
+                <AttributionTag actor="ATLAS" />
+              </div>
+              <h2 className={`text-xl font-bold mt-2 ${tone.heading}`}>{finding.title}</h2>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className={`chip ${tone.chip}`}>{finding.severity || "REVIEW"}</span>
+              <span className="chip chip-muted">{finding.status.replace(/_/g, " ")}</span>
+            </div>
+          </div>
+          <p className="text-sm text-[color:var(--foreground)] mt-4 leading-relaxed">{finding.summary}</p>
+          <div className="mt-5 grid grid-cols-2 md:grid-cols-3 gap-3">
+            <div className="rounded-xl bg-[color:var(--surface)] border border-[color:var(--border)] p-4">
+              <p className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Severity</p>
+              <p className="mt-2 text-lg font-extrabold metric-value">{finding.severity || "—"}</p>
+            </div>
+            <div className="rounded-xl bg-[color:var(--surface)] border border-[color:var(--border)] p-4">
+              <p className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Confidence</p>
+              <p className="mt-2 text-lg font-extrabold metric-value">{Math.round(finding.confidence * 100)}<span className="text-sm text-[color:var(--muted-2)]">%</span></p>
+            </div>
+            <div className="rounded-xl bg-[color:var(--surface)] border border-[color:var(--border)] p-4">
+              <p className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Evidence items</p>
+              <p className="mt-2 text-lg font-extrabold metric-value">{finding.evidence_ids.length}</p>
+            </div>
+          </div>
+          {cycle?.verification && (
+            <p className="mt-4 text-[11px] text-[color:var(--muted)]">
+              Basis: verification <span className="font-mono text-[color:var(--foreground)]">{cycle.verification.status}</span>
+              {cycle.corroboration ? <> · corroboration <span className="font-mono text-[color:var(--foreground)]">{cycle.corroboration.status}</span></> : null}.
+            </p>
+          )}
+          <p className="mt-3 text-[11px] text-[color:var(--muted)] border-t border-[color:var(--border)] pt-3 leading-relaxed">
+            Atlas raises this finding from a deterministic comparison of the claim against independent observations. It is a referral for human review, not a determination of wrongdoing — disposition rests with the Authority.
+          </p>
+        </section>
+      );
+    })}
+  </div>;
 }
 
 function DecisionWorkspace({ cycle, role, onDecision }: { cycle: AtlasAssuranceCycle | null; role: string; onDecision: (findingId: string, decision: string, reason: string) => Promise<void> }) {
@@ -2328,20 +2531,79 @@ function DecisionWorkspace({ cycle, role, onDecision }: { cycle: AtlasAssuranceC
   const [error, setError] = useState<string | null>(null);
   if (!finding) return <UnavailableWorkspace title="Decision unavailable" message="A persisted assurance finding is required before authority action." />;
   const submit = async (event: React.FormEvent) => { event.preventDefault(); setSubmitting(true); setError(null); try { await onDecision(finding.id, decision, reason); setReason(""); } catch (err: unknown) { setError(err instanceof Error ? err.message : "Decision failed"); } finally { setSubmitting(false); } };
-  return <div className="space-y-5"><WorkspaceHeading title="Human Decision" subtitle="Authority disposition of the assurance finding" /><section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6"><div className="flex items-center justify-between gap-3"><p className="text-[10px] uppercase font-bold text-[color:var(--muted)]">Assurance Finding</p><AttributionTag actor="ATLAS" /></div><h2 className="text-lg font-bold mt-1">{finding.title}</h2><p className="text-xs text-[color:var(--muted)] mt-2">{finding.summary}</p><p className="mt-3 text-[10px] text-[color:var(--muted)]">Atlas has reported what it observed. The decision below is recorded against the Authority, not against Atlas.</p></section>{role === "AUTHORITY" && <form onSubmit={submit} className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6 space-y-4"><div className="space-y-1.5"><label className="text-[10px] font-bold uppercase text-[color:var(--muted)]">Action</label><select value={decision} onChange={(event) => setDecision(event.target.value)} className="w-full px-3 py-2 bg-[color:var(--surface-2)] border border-[color:var(--border)] rounded-lg text-xs"><option value="CONFIRM_CONCERN">Confirm Concern</option><option value="REQUEST_EVIDENCE">Request Evidence</option><option value="MARK_INCONCLUSIVE">Mark Inconclusive</option><option value="OVERRIDE">Override</option><option value="CLOSE">Close</option></select></div>{(() => {
-      const corr = cycle?.corroboration?.status;
-      const uncorroborated = corr === "INSUFFICIENT_EVIDENCE" || corr === "INCONCLUSIVE";
-      const closes = ["CLOSE", "OVERRIDE", "MARK_INCONCLUSIVE"].includes(decision);
-      if (!uncorroborated || !closes) return null;
-      return <div className="p-3 rounded-xl border border-amber-500/30 bg-amber-500/5">
-        <p className="text-[10px] font-bold uppercase tracking-wider text-amber-400">Closing without independent corroboration</p>
-        <p className="text-[10px] text-[color:var(--muted)] mt-1">
-          Corroboration returned <span className="font-mono">{corr}</span>, so Atlas could not confirm the claim against two independent sources.
-          You may still close this cycle — that is a governance decision reserved to the Authority — but the reason you give below is recorded
-          permanently against your name in the project journey and the final report.
-        </p>
-      </div>;
-    })()}<div className="space-y-1.5"><label className="text-[10px] font-bold uppercase text-[color:var(--muted)]">Decision Reason <span className="text-[color:var(--muted)]/70">(recorded in the Journey)</span></label><textarea required rows={3} value={reason} onChange={(event) => setReason(event.target.value)} className="w-full px-3 py-2 bg-[color:var(--surface-2)] border border-[color:var(--border)] rounded-lg text-xs" /></div>{error && <p className="text-xs text-red-400">{error}</p>}<button disabled={submitting} className="px-5 py-2.5 bg-[color:var(--primary)] text-black rounded-xl text-xs font-bold disabled:opacity-50">{submitting ? "Submitting…" : "Submit Decision"}</button></form>}<section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5"><div className="flex items-center justify-between gap-3"><h3 className="text-xs font-bold uppercase tracking-wider">Decision History</h3><AttributionTag actor="AUTHORITY" /></div><div className="mt-3 space-y-2">{finding.decisions.length ? finding.decisions.map((item) => <div key={item.id} className="p-3 rounded-lg bg-[color:var(--surface-2)] border border-[color:var(--border)]"><p className="text-xs font-bold">{item.decision}</p><p className="text-[10px] text-[color:var(--muted)] mt-1">{item.actor} · {item.reason}</p></div>) : <p className="text-xs text-[color:var(--muted)]">No decision recorded.</p>}</div></section></div>;
+  return <div data-testid="decision-workspace" className="space-y-6">
+    <WorkspaceHeading title="Authority Decision" subtitle="Atlas reports evidence · the Authority decides consequences" />
+
+    {/* Atlas assessment (upper strip) */}
+    <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div className="flex items-center gap-2">
+          <p className="text-[10px] uppercase font-bold tracking-widest text-[color:var(--muted)]">Atlas Assessment</p>
+          <AttributionTag actor="ATLAS" />
+        </div>
+        <span className="chip chip-muted">{finding.status.replace(/_/g, " ")}</span>
+      </div>
+      <h2 className="text-lg font-bold mt-3">{finding.title}</h2>
+      <p className="text-sm text-[color:var(--foreground)] mt-2 leading-relaxed">{finding.summary}</p>
+      <p className="mt-3 text-[11px] text-[color:var(--muted)]">Atlas reports what it observed. The consequential decision below is recorded against the Authority, not against Atlas.</p>
+    </section>
+
+    {role === "AUTHORITY" && (
+      <form onSubmit={submit} className="rounded-2xl border border-[color:var(--primary)]/25 bg-[color:var(--primary-soft)] p-6 space-y-4">
+        <div className="flex items-center gap-2">
+          <p className="text-[10px] uppercase font-bold tracking-widest text-[color:var(--muted)]">Authority Action</p>
+          <AttributionTag actor="AUTHORITY" />
+        </div>
+        <div className="space-y-1.5">
+          <label className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Action</label>
+          <select data-testid="decision-action-select" value={decision} onChange={(event) => setDecision(event.target.value)} className="w-full px-3 py-2 bg-[color:var(--surface)] border border-[color:var(--border)] rounded-lg text-xs">
+            <option value="CONFIRM_CONCERN">Confirm Concern</option>
+            <option value="REQUEST_EVIDENCE">Request Evidence</option>
+            <option value="MARK_INCONCLUSIVE">Mark Inconclusive</option>
+            <option value="OVERRIDE">Override</option>
+            <option value="CLOSE">Close</option>
+          </select>
+        </div>
+        {(() => {
+          const corr = cycle?.corroboration?.status;
+          const uncorroborated = corr === "INSUFFICIENT_EVIDENCE" || corr === "INCONCLUSIVE";
+          const closes = ["CLOSE", "OVERRIDE", "MARK_INCONCLUSIVE"].includes(decision);
+          if (!uncorroborated || !closes) return null;
+          return <div className="p-3 rounded-xl border border-[color:var(--warning)]/30 bg-[color:var(--warning-soft)]">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--warning)]">Closing without independent corroboration</p>
+            <p className="text-[11px] text-[color:var(--muted)] mt-1 leading-relaxed">
+              Corroboration returned <span className="font-mono text-[color:var(--foreground)]">{corr}</span>, so Atlas could not confirm the claim against two independent sources.
+              You may still close this cycle — that is a governance decision reserved to the Authority — but the reason you give below is recorded
+              permanently against your name in the project journey and the final report.
+            </p>
+          </div>;
+        })()}
+        <div className="space-y-1.5">
+          <label className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Decision Reason <span className="normal-case text-[color:var(--muted-2)]">(recorded in the Journey)</span></label>
+          <textarea data-testid="decision-reason-input" required rows={3} value={reason} onChange={(event) => setReason(event.target.value)} className="w-full px-3 py-2 bg-[color:var(--surface)] border border-[color:var(--border)] rounded-lg text-xs" />
+        </div>
+        {error && <p className="text-xs text-[color:var(--danger)]">{error}</p>}
+        <button data-testid="submit-decision-button" disabled={submitting} className="btn btn-primary disabled:opacity-50">
+          {submitting ? "Submitting…" : "Submit Decision"}
+        </button>
+      </form>
+    )}
+
+    <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-xs font-bold uppercase tracking-widest text-[color:var(--muted)]">Decision History</h3>
+        <AttributionTag actor="AUTHORITY" />
+      </div>
+      <div className="mt-3 space-y-2">
+        {finding.decisions.length ? finding.decisions.map((item) => (
+          <div key={item.id} className="p-3 rounded-lg bg-[color:var(--surface-2)] border border-[color:var(--border)]">
+            <p className="text-xs font-bold text-[color:var(--foreground)]">{item.decision.replace(/_/g, " ")}</p>
+            <p className="text-[11px] text-[color:var(--muted)] mt-1">{item.actor} · {item.reason}</p>
+          </div>
+        )) : <p className="text-xs text-[color:var(--muted)]">No decision recorded yet.</p>}
+      </div>
+    </section>
+  </div>;
 }
 
 
@@ -2390,7 +2652,13 @@ function UnavailableWorkspace({ title, message }: { title: string; message: stri
 }
 
 function SourceStatus({ label, available }: { label: string; available: boolean }) {
-  return <div className="flex items-center gap-2">{available ? <CheckCircle2 className="w-4 h-4 text-green-400" /> : <span className="w-4 h-4 rounded-full border border-[color:var(--border)]" />}<span className={available ? "text-[color:var(--foreground)]" : "text-[color:var(--muted)]"}>{label}</span></div>;
+  return <div className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border ${available ? "bg-[color:var(--success-soft)] border-[color:var(--success)]/25" : "bg-[color:var(--surface-2)] border-[color:var(--border)]"}`}>
+    {available
+      ? <CheckCircle2 className="w-4 h-4 text-[color:var(--success)]" />
+      : <span className="w-4 h-4 rounded-full border border-[color:var(--border-strong)]" />}
+    <span className={`text-xs ${available ? "text-[color:var(--foreground)] font-semibold" : "text-[color:var(--muted)]"}`}>{label}</span>
+    <span className={`ml-auto text-[10px] font-bold uppercase tracking-wider ${available ? "text-[color:var(--success)]" : "text-[color:var(--muted-2)]"}`}>{available ? "Present" : "Absent"}</span>
+  </div>;
 }
 
 function CanonicalEvidenceSubmission({ cycle, role, satelliteAvailable, onAddEvidence, onImportSatellite }: { cycle: AtlasAssuranceCycle; role: string; satelliteAvailable: boolean; onAddEvidence: (fields: { evidence_type: string; description?: string; observed_progress_pct?: number; file: File }) => Promise<void>; onImportSatellite: (refresh?: boolean) => Promise<void> }) {
@@ -2547,7 +2815,7 @@ function SatelliteImagePair({ title, leftLabel, left, rightLabel, right }: { tit
 function SatelliteImage({ label, path }: { label: string; path: string }) {
   const url = atlasAssetUrl(path);
   if (!url) return null;
-  return <figure className="overflow-hidden rounded-xl border border-[color:var(--border)] bg-black/20"><div className="aspect-video overflow-hidden">
+  return <figure className="overflow-hidden rounded-xl border border-[color:var(--border)] bg-[color:var(--surface-2)]"><div className="aspect-video overflow-hidden">
     {/* Canonical asset URLs can be local or provider-backed at runtime. */}
     {/* eslint-disable-next-line @next/next/no-img-element */}
     <img src={url} alt={`${label} satellite analysis`} loading="lazy" className="h-full w-full object-cover" />
@@ -2871,43 +3139,116 @@ function ProjectJourneyView({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = events.find((event) => event.id === selectedId) ?? events[events.length - 1] ?? null;
 
+  // Tone accent per journey category
+  const eventTone = (t: string): { dot: string; ring: string; pill: string } => {
+    if (t.startsWith("DPR") || t === "PROJECT_CREATED") return { dot: "bg-[color:var(--info)]", ring: "border-[color:var(--info)]/30", pill: "chip-info" };
+    if (t.startsWith("BASELINE")) return { dot: "bg-[color:var(--primary)]", ring: "border-[color:var(--primary)]/30", pill: "chip-success" };
+    if (t.startsWith("CLAIM") || t === "ASSURANCE_CYCLE_STARTED") return { dot: "bg-[color:var(--info)]", ring: "border-[color:var(--info)]/30", pill: "chip-info" };
+    if (t.includes("EVIDENCE") || t === "SATELLITE_OBSERVATION_ADDED" || t.endsWith("_COMPLETED")) return { dot: "bg-[color:var(--muted-2)]", ring: "border-[color:var(--border-strong)]", pill: "chip-muted" };
+    if (t.startsWith("VERIFICATION") || t.startsWith("CORROBORATION")) return { dot: "bg-[color:var(--primary)]", ring: "border-[color:var(--primary)]/30", pill: "chip-success" };
+    if (t.startsWith("FINDING")) return { dot: "bg-[color:var(--warning)]", ring: "border-[color:var(--warning)]/40", pill: "chip-warning" };
+    if (t.startsWith("AUTHORITY") || t.includes("DECISION")) return { dot: "bg-[color:var(--primary)]", ring: "border-[color:var(--primary)]/30", pill: "chip-success" };
+    if (t.includes("CLOSED") || t.includes("REPORT")) return { dot: "bg-[color:var(--foreground)]", ring: "border-[color:var(--border-strong)]", pill: "chip-muted" };
+    return { dot: "bg-[color:var(--muted-2)]", ring: "border-[color:var(--border)]", pill: "chip-muted" };
+  };
+
   if (loading) {
-    return <div className="p-8 text-xs text-[color:var(--muted)] flex items-center justify-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Loading project journey…</div>;
+    return <div className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-10 flex items-center justify-center gap-3 text-xs text-[color:var(--muted)]"><Loader2 className="w-4 h-4 animate-spin" /> Loading project journey…</div>;
   }
   if (error) {
-    return <div className="p-8 text-center"><p className="text-xs text-red-400">{error}</p><button onClick={onRefresh} className="mt-2 text-xs text-[color:var(--primary)] hover:underline">Retry journey</button></div>;
+    return <div className="rounded-2xl border border-[color:var(--danger)]/30 bg-[color:var(--danger-soft)] p-6 text-center"><p className="text-xs text-[color:var(--danger)]">{error}</p><button onClick={onRefresh} className="mt-3 btn btn-secondary text-xs">Retry journey</button></div>;
   }
   if (events.length === 0) {
-    return <div className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-8 text-center"><Clock className="w-8 h-8 mx-auto text-[color:var(--muted)]/40" /><p className="mt-3 text-xs text-[color:var(--muted)]">No meaningful project changes have been recorded yet.</p></div>;
+    return <div className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-10 text-center">
+      <Clock className="w-8 h-8 mx-auto text-[color:var(--muted-2)]" />
+      <p className="mt-3 text-sm font-semibold text-[color:var(--foreground)]">No project events yet</p>
+      <p className="mt-1 text-xs text-[color:var(--muted)]">Meaningful project-state changes will appear here once the DPR is uploaded and the assurance cycle begins.</p>
+    </div>;
   }
 
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_22rem] gap-5">
-      <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5">
-        <div className="flex items-center justify-between mb-5">
-          <div><h3 className="text-xs font-bold uppercase tracking-widest">Project Journey</h3><p className="text-[10px] text-[color:var(--muted)] mt-1">Meaningful project-state changes, oldest to newest — what changed, why, and on what evidence. Distinct from the security audit log, which records who performed an action.</p></div>
-          <button onClick={onRefresh} className="p-1.5 text-[color:var(--muted)] hover:text-[color:var(--foreground)]"><RefreshCw className="w-3.5 h-3.5" /></button>
+    <div data-testid="project-journey-view" className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_23rem] gap-5">
+      <section className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6">
+        <div className="flex items-start justify-between mb-6 gap-4">
+          <div>
+            <h3 className="text-sm font-bold text-[color:var(--foreground)]">Project Journey</h3>
+            <p className="text-[11px] text-[color:var(--muted)] mt-1 leading-relaxed max-w-xl">
+              Meaningful project-state changes, oldest to newest — what changed, why, and on what evidence.
+              Distinct from the security audit log, which records who performed an action.
+            </p>
+          </div>
+          <button data-testid="journey-refresh-button" onClick={onRefresh} className="btn btn-ghost p-2" aria-label="Refresh journey">
+            <RefreshCw className="w-3.5 h-3.5" />
+          </button>
         </div>
-        <div className="relative border-l border-[color:var(--border)] ml-3 space-y-4">
-          {events.map((event) => (
-            <button key={event.id} onClick={() => setSelectedId(event.id)} className={`relative block w-full text-left ml-5 p-3 rounded-xl border transition-colors ${selected?.id === event.id ? "border-[color:var(--primary)]/40 bg-[color:var(--primary)]/5" : "border-[color:var(--border)] hover:bg-[color:var(--surface-2)]"}`}>
-              <span className="absolute -left-[29px] top-4 w-3 h-3 rounded-full bg-[color:var(--surface)] border-2 border-[color:var(--primary)]" />
-              <div className="flex items-start justify-between gap-3"><div><p className="text-xs font-bold">{journeyLabel(event.event_type).title}</p><p className="text-[10px] text-[color:var(--muted)] mt-1">{event.actor} · {event.actor_role}</p></div><time className="text-[9px] font-mono text-[color:var(--muted)] shrink-0">{new Date(event.timestamp).toLocaleString()}</time></div>
-              {event.reason && <p className="text-[11px] text-[color:var(--muted)] mt-2">{event.reason}</p>}
-            </button>
-          ))}
+
+        <div className="relative">
+          <div className="absolute left-[13px] top-2 bottom-2 w-px bg-[color:var(--border)]" />
+          <div className="space-y-3">
+            {events.map((event, idx) => {
+              const tone = eventTone(event.event_type);
+              const label = journeyLabel(event.event_type);
+              const isSelected = selected?.id === event.id;
+              return (
+                <button
+                  key={event.id}
+                  data-testid={`journey-event-${idx}`}
+                  onClick={() => setSelectedId(event.id)}
+                  className={`relative flex items-start gap-4 w-full text-left rounded-xl border transition-all pl-3 pr-4 py-3.5 ${
+                    isSelected
+                      ? "border-[color:var(--primary)]/40 bg-[color:var(--primary-soft)] shadow-[0_2px_10px_-6px_rgba(30,81,40,0.35)]"
+                      : "border-[color:var(--border)] bg-[color:var(--surface)] hover:bg-[color:var(--surface-2)] hover:border-[color:var(--border-strong)]"
+                  }`}
+                >
+                  <span className={`relative z-10 mt-1 shrink-0 w-3.5 h-3.5 rounded-full ${tone.dot} ring-4 ring-[color:var(--surface)]`} />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-start justify-between gap-3 flex-wrap">
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-[color:var(--foreground)]">{label.title}</p>
+                        <p className="text-[11px] text-[color:var(--muted)] mt-0.5">{event.actor} · <span className="font-mono">{event.actor_role}</span></p>
+                      </div>
+                      <time className="text-[10px] font-mono text-[color:var(--muted-2)] shrink-0">{new Date(event.timestamp).toLocaleString()}</time>
+                    </div>
+                    {event.reason && <p className="text-[11px] text-[color:var(--muted)] mt-2 leading-relaxed">{event.reason}</p>}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </section>
 
       {selected && (
-        <aside className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-5 h-fit xl:sticky xl:top-0 space-y-4">
-          <div><p className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">What Changed</p><h3 className="text-sm font-bold mt-1">{journeyLabel(selected.event_type).title}</h3>{journeyLabel(selected.event_type).meaning && <p className="text-[10px] text-[color:var(--muted)] mt-1">{journeyLabel(selected.event_type).meaning}</p>}</div>
-          <div><p className="text-[10px] font-bold uppercase text-[color:var(--muted)]">Before → After</p><div className="mt-1.5 p-2.5 rounded-lg bg-[color:var(--surface-2)] border border-[color:var(--border)]"><JourneyDiff previous={selected.previous_state} next={selected.new_state} /></div></div>
-          <div className="grid grid-cols-2 gap-3 text-xs"><InfoCell label="Actor" value={selected.actor} /><InfoCell label="Role" value={selected.actor_role} /></div>
-          {selected.reason && <div><p className="text-[10px] font-bold uppercase text-[color:var(--muted)]">Why</p><p className="text-xs mt-1">{selected.reason}</p></div>}
+        <aside data-testid="journey-detail-panel" className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-6 h-fit xl:sticky xl:top-0 space-y-5">
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">What Changed</p>
+            <h3 className="text-base font-bold mt-1.5 text-[color:var(--foreground)]">{journeyLabel(selected.event_type).title}</h3>
+            {journeyLabel(selected.event_type).meaning && <p className="text-[11px] text-[color:var(--muted)] mt-1.5 leading-relaxed">{journeyLabel(selected.event_type).meaning}</p>}
+          </div>
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Before · After</p>
+            <div className="mt-2 p-3 rounded-lg bg-[color:var(--surface-2)] border border-[color:var(--border)]">
+              <JourneyDiff previous={selected.previous_state} next={selected.new_state} />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3 text-xs">
+            <InfoCell label="Actor" value={selected.actor} />
+            <InfoCell label="Role" value={selected.actor_role} />
+          </div>
+          {selected.reason && (
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Why</p>
+              <p className="text-xs mt-1.5 text-[color:var(--foreground)] leading-relaxed">{selected.reason}</p>
+            </div>
+          )}
           <JourneyEvidence ids={arrayValue(recordValue(selected.details).evidence_ids).map(String)} evidence={evidence} />
-          {(selected.reference_type || selected.reference_id) && <div><p className="text-[10px] font-bold uppercase text-[color:var(--muted)]">Reference</p><p className="text-[10px] font-mono mt-1 break-all">{selected.reference_type}: {selected.reference_id}</p></div>}
-          <p className="text-[10px] font-mono text-[color:var(--muted)]">{new Date(selected.timestamp).toLocaleString()}</p>
+          {(selected.reference_type || selected.reference_id) && (
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-widest text-[color:var(--muted)]">Reference</p>
+              <p className="text-[10px] font-mono mt-1 break-all text-[color:var(--muted)]">{selected.reference_type}: {selected.reference_id}</p>
+            </div>
+          )}
+          <p className="text-[10px] font-mono text-[color:var(--muted-2)]">{new Date(selected.timestamp).toLocaleString()}</p>
         </aside>
       )}
     </div>
@@ -2922,14 +3263,14 @@ function JourneyState({ label, value }: { label: string; value: Record<string, u
 
 function WorkflowLifecycleStep({ index, label, enabled, complete, current, onClick }: { index: number; label: string; enabled: boolean; complete: boolean; current: boolean; onClick: () => void }) {
   return (
-    <button disabled={!enabled} onClick={onClick} className={`px-2.5 py-1 rounded-lg font-bold transition-all ${
+    <button data-testid={`lifecycle-step-${label.toLowerCase().replace(/\s+/g,'-')}`} disabled={!enabled} onClick={onClick} className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
       current
-        ? "bg-[color:var(--primary)] text-black shadow-sm"
+        ? "bg-[color:var(--primary)] text-white shadow-sm"
         : complete
-        ? "bg-green-500/15 text-green-400 border border-green-500/30"
+        ? "bg-[color:var(--success-soft)] text-[color:var(--success)] border border-[color:var(--success)]/30"
         : enabled
         ? "bg-[color:var(--surface-2)] text-[color:var(--foreground)] border border-[color:var(--border)] hover:border-[color:var(--primary)]/40"
-        : "bg-[color:var(--surface-2)] text-[color:var(--muted)]/40 border border-[color:var(--border)] cursor-not-allowed"
+        : "bg-[color:var(--surface-2)] text-[color:var(--muted-2)] border border-[color:var(--border)] cursor-not-allowed"
     }`}>
       {complete ? "✓" : index} {label}
     </button>
@@ -2937,7 +3278,20 @@ function WorkflowLifecycleStep({ index, label, enabled, complete, current, onCli
 }
 
 function ProcessingStep({ label, complete, active, warning = false }: { label: string; complete: boolean; active: boolean; warning?: boolean }) {
-  return <div className="flex items-center gap-3 text-xs">{active ? <Loader2 className="w-4 h-4 animate-spin text-[color:var(--primary)]" /> : warning ? <AlertTriangle className="w-4 h-4 text-amber-400" /> : complete ? <CheckCircle2 className="w-4 h-4 text-green-400" /> : <span className="w-4 h-4 rounded-full border border-[color:var(--border)]" />}<span className={warning ? "text-amber-400 font-semibold" : complete ? "text-green-400 font-semibold" : active ? "text-[color:var(--foreground)] font-semibold" : "text-[color:var(--muted)]"}>{label}</span></div>;
+  return <div className="flex items-center gap-3 text-xs">
+    {active
+      ? <Loader2 className="w-4 h-4 animate-spin text-[color:var(--primary)]" />
+      : warning
+      ? <AlertTriangle className="w-4 h-4 text-[color:var(--warning)]" />
+      : complete
+      ? <CheckCircle2 className="w-4 h-4 text-[color:var(--success)]" />
+      : <span className="w-4 h-4 rounded-full border border-[color:var(--border)]" />}
+    <span className={
+      warning ? "text-[color:var(--warning)] font-semibold" :
+      complete ? "text-[color:var(--success)] font-semibold" :
+      active ? "text-[color:var(--foreground)] font-semibold" :
+      "text-[color:var(--muted)]"}>{label}</span>
+  </div>;
 }
 
 function StatBox({ label, value, color }: { label: string; value: string; color: "indigo" | "blue" | "green" | "muted" }) {
