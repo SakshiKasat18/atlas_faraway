@@ -1,6 +1,6 @@
-# ATLAS
+# ATLAS ASSURANCE
 
-## Infrastructure Assurance Intelligence
+## Evidence-Driven Infrastructure Assurance & Governance Platform
 
 > **From project promise to evidence-backed decision — with every meaningful change recorded along the way.**
 
@@ -167,9 +167,9 @@ It is:
 
 ---
 
-## 3. Atlas Core Insight
+## 3. Atlas Assurance Core Insight
 
-Atlas is fundamentally a:
+Atlas Assurance is fundamentally a:
 **LONGITUDINAL STATE + EVIDENCE + GOVERNANCE SYSTEM**
 
 Capabilities like OCR, DPR extraction, PPE computer vision, Error Level Analysis (ELA), and satellite change detection are analytical modules. They are **not** the product's identity.
@@ -541,7 +541,7 @@ DOCUMENT/FORENSIC            SATELLITE                 REPORT
 
 ---
 
-## 13. Why Atlas $\neq$ Generic RAG Chatbot
+## 13. Why Atlas Assurance ≠ Generic RAG Chatbot
 
 | Feature | Generic RAG Chatbot | Atlas Infrastructure Assurance |
 | :--- | :--- | :--- |
