@@ -169,32 +169,23 @@ def generate_assurance_report(
             monitoring_actions.append(r)
 
     # Assemble report schema object
-    # The opening sentence must match what corroboration actually concluded.
-    # It previously asserted "corroborated concerns" even when corroboration
-    # had returned INSUFFICIENT_EVIDENCE — the first line of the report
-    # contradicting its own findings section.
-    corroboration_status = ""
-    for entry in (ce_list or []):
-        if entry.get("rule_id") == "CANONICAL_CORROBORATION":
-            corroboration_status = str(entry.get("title") or "")
-            break
-    corroboration_lead = {
+    # The opening sentence must match what corroboration actually concluded; it
+    # previously asserted "corroborated concerns" even when corroboration had
+    # returned INSUFFICIENT_EVIDENCE.
+    _corr_status = next((e.get("title") or "" for e in (ce_list or [])
+                         if e.get("rule_id") == "CANONICAL_CORROBORATION"), "")
+    _lead = {
         "CORROBORATED_CONCERN": "Atlas identified concerns corroborated by independent observations.",
         "CLEAR": "Independent observations were consistent with the contractor's claim.",
-        "INSUFFICIENT_EVIDENCE": (
-            "Atlas could not corroborate the claim: fewer than two independent observation "
-            "sources were available."
-        ),
-        "INCONCLUSIVE": (
-            "Independent observations disagreed with each other, so the claim could not be "
-            "corroborated either way."
-        ),
+        "INSUFFICIENT_EVIDENCE": ("Atlas could not corroborate the claim: fewer than two independent "
+                                  "observation sources were available."),
+        "INCONCLUSIVE": ("Independent observations disagreed with each other, so the claim could not be "
+                         "corroborated either way."),
         "REVIEW_REQUIRED": "Atlas flagged a variance requiring human review.",
-    }.get(corroboration_status, "Atlas completed its assurance analysis of this cycle.")
+    }.get(_corr_status, "Atlas completed its assurance analysis of this cycle.")
 
     executive_narrative = (
-        f"{corroboration_lead} "
-        f"Unified risk was classified as {risk_tier}. Governance actions {gov_status_desc}."
+        f"{_lead} Unified risk was classified as {risk_tier}. Governance actions {gov_status_desc}."
     )
 
     report = {
@@ -228,16 +219,15 @@ def generate_assurance_report(
         },
         # An absent observation is reported as absent. Defaulting to
         # "NORMAL" / "None" / 100% activity told the reader the site had been
-        # checked from orbit and found clean, when no satellite evidence
-        # existed at all — the report overstating the evidence behind it.
+        # checked from orbit and found clean when no satellite evidence existed.
         "section_4_satellite_intelligence": {
             "satellite_status": satellite.get("status", "NORMAL") if satellite else "NOT_AVAILABLE",
+            "observation_available": bool(satellite),
             "ghost_alerts": (
                 "Ghost Activity detected contradicting reported progress"
                 if satellite.get("status") == "GHOST_ALERT"
                 else ("None" if satellite else "Not assessed — no satellite observation was recorded")
             ),
-            "observation_available": bool(satellite),
             "progress_indicators": {
                 "reported_progress_pct": satellite.get("reported_progress_pct"),
                 "satellite_actual_pct": satellite.get("satellite_actual_pct"),

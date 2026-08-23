@@ -69,59 +69,67 @@ def _cycle_or_404(db: Session, cycle_id: str) -> models.AssuranceCycle:
     return cycle
 
 
+def _registry_entry(project_id: str) -> dict:
+    """
+    Registry entry for a project, tolerating the `PRJ-` id prefix.
+
+    The canonical SQL ids carry a `PRJ-` prefix ("PRJ-CMRL-P2-C4") while the
+    satellite registry keys them without it ("CMRL-P2-C4"). An exact-match
+    lookup therefore never fired, so a project whose bbox was NULL could not be
+    rescued from the registry and failed with "requires a four-value project
+    bbox" even though the geometry was configured.
+    """
+    try:
+        from satellite import PROJECTS
+        registry = dict(PROJECTS)
+    except Exception:
+        return {}
+    if project_id in registry:
+        return registry[project_id] or {}
+    stripped = project_id[4:] if project_id.startswith("PRJ-") else f"PRJ-{project_id}"
+    return registry.get(stripped) or {}
+
+
 # Sentinel-2 carries no imagery before this; a baseline earlier than the
 # archive is as unusable as one in the future, and fails the same way.
 SENTINEL2_ARCHIVE_START = datetime.date(2015, 6, 23)
 
 
-def _satellite_baseline_candidates(project: models.Project) -> list[tuple[str, Optional[datetime.date]]]:
+def _resolve_satellite_baseline_date(project: models.Project):
     """
-    Candidate baseline dates, most authoritative first.
+    Pick the first baseline-date candidate that could have imagery behind it.
 
-    The curated registry outranks the approved baseline's start_date on
-    purpose. A baseline start_date is whatever the DPR extractor found in the
-    document — unverified regex output — and a DPR routinely states future
-    commencement or commissioning dates. Preferring it over curated satellite
-    configuration is what fed the engine a 2027 baseline.
+    Ordered most authoritative first. The curated registry outranks the
+    approved baseline's start_date deliberately: that field is whatever the DPR
+    extractor found in the document — unverified regex output — and DPRs
+    routinely state future commencement dates. Preferring it fed the engine a
+    2027 baseline, which the guard then rejected.
+
+    Returns (date, source, rejected). Implausible candidates are skipped rather
+    than accepted; the future-date guard itself is unchanged.
     """
-    candidates: list[tuple[str, Optional[datetime.date]]] = [
-        ("project.planned_start_date", project.planned_start_date),
-    ]
+    today = datetime.date.today()
+    rejected: list[str] = []
 
+    registry_raw = _registry_entry(project.id).get("baseline_date")
     registry_date = None
-    try:
-        from satellite import PROJECTS
-        raw = (PROJECTS.get(project.id) or {}).get("baseline_date")
-        if raw:
-            registry_date = datetime.date.fromisoformat(str(raw)[:10])
-    except Exception:
-        registry_date = None
-    candidates.append(("projects_registry.baseline_date", registry_date))
+    if registry_raw:
+        try:
+            registry_date = datetime.date.fromisoformat(str(registry_raw)[:10])
+        except ValueError:
+            registry_date = None
 
     approved_start = next(
         (bl.start_date for bl in (getattr(project, "baselines", None) or [])
          if bl.is_approved and bl.start_date),
         None,
     )
-    candidates.append(("approved_baseline.start_date (DPR-extracted)", approved_start))
-    return candidates
 
-
-def _resolve_satellite_baseline_date(
-    project: models.Project,
-) -> tuple[Optional[datetime.date], Optional[str], list[str]]:
-    """
-    Pick the first candidate that could actually have imagery behind it.
-
-    Returns (date, source, rejected_descriptions). Implausible candidates are
-    skipped rather than accepted — the future-date guard downstream stays
-    exactly as strict, but a single bad candidate no longer dead-ends the whole
-    import when a valid one is configured.
-    """
-    today = datetime.date.today()
-    rejected: list[str] = []
-
-    for source, value in _satellite_baseline_candidates(project):
+    for source, value in (
+        ("project.planned_start_date", project.planned_start_date),
+        ("projects_registry.baseline_date", registry_date),
+        ("approved_baseline.start_date (DPR-extracted)", approved_start),
+    ):
         if value is None:
             continue
         if isinstance(value, datetime.datetime):
@@ -141,15 +149,16 @@ def _canonical_satellite_config(project: models.Project, db: Optional[Session] =
     bbox = project.bbox
     if not isinstance(bbox, list) or len(bbox) != 4:
         try:
-            from satellite import PROJECTS
-            if project.id in PROJECTS and isinstance(PROJECTS[project.id].get("bbox"), list) and len(PROJECTS[project.id]["bbox"]) == 4:
-                reg = PROJECTS[project.id]
+            reg = _registry_entry(project.id)
+            if isinstance(reg.get("bbox"), list) and len(reg["bbox"]) == 4:
                 bbox = reg["bbox"]
                 project.bbox = bbox
                 if project.latitude is None or project.longitude is None:
                     loc = reg.get("location") or []
                     if len(loc) == 2:
                         project.latitude, project.longitude = float(loc[0]), float(loc[1])
+                if not project.planned_start_date and reg.get("baseline_date"):
+                    project.planned_start_date = datetime.date.fromisoformat(reg["baseline_date"])
                 if db:
                     db.add(project)
                     db.commit()
@@ -157,8 +166,24 @@ def _canonical_satellite_config(project: models.Project, db: Optional[Session] =
         except Exception:
             pass
 
+    # Logged at the validation boundary so the value actually being validated is
+    # visible in the server log, rather than inferred from the DB or the registry.
+    print(
+        f"[satellite] bbox validation | project_id={project.id!r} "
+        f"project.bbox={project.bbox!r} resolved_bbox={bbox!r} "
+        f"registry_entry={'yes' if _registry_entry(project.id) else 'no'}",
+        flush=True,
+    )
+
     if not isinstance(bbox, list) or len(bbox) != 4:
-        raise HTTPException(status_code=409, detail="Satellite verification requires a four-value project bbox")
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Satellite verification requires a four-value project bbox. "
+                f"project.bbox={project.bbox!r}; no usable geometry found in the project record "
+                f"or the satellite registry for id {project.id!r}."
+            ),
+        )
     try:
         min_lon, min_lat, max_lon, max_lat = [float(value) for value in bbox]
     except (TypeError, ValueError):
@@ -174,24 +199,19 @@ def _canonical_satellite_config(project: models.Project, db: Optional[Session] =
         if rejected:
             raise HTTPException(
                 status_code=409,
-                detail=(
-                    "No usable satellite baseline date. Rejected: "
-                    + "; ".join(rejected)
-                    + f". A baseline date must fall between {SENTINEL2_ARCHIVE_START.isoformat()} and today."
-                ),
+                detail=("No usable satellite baseline date. Rejected: " + "; ".join(rejected)
+                        + f". A baseline date must fall between {SENTINEL2_ARCHIVE_START.isoformat()} and today."),
             )
         raise HTTPException(status_code=409, detail="Satellite verification requires planned_start_date")
 
-    # Only a validated date is written back, and only to fill an empty field.
-    # Persisting an unvalidated candidate is what poisoned project rows before:
-    # the future date was committed first and rejected afterwards, so every
-    # later attempt read the bad value straight back out.
+    # Only a validated date is written back. Committing an unvalidated candidate
+    # before the guard ran is what poisoned project rows: the future date was
+    # persisted and then rejected, so every later attempt read it straight back.
     if not project.planned_start_date and db:
         project.planned_start_date = baseline_date
         db.add(project)
         db.commit()
         db.refresh(project)
-
     if project.planned_end_date and project.planned_end_date < baseline_date:
         raise HTTPException(status_code=409, detail="Project planned_end_date cannot precede planned_start_date")
     return {

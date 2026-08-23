@@ -104,6 +104,12 @@ class ProjectResponse(BaseModel):
     client_authority: str
     project_type: str
     location_name: Optional[str]
+    # Geometry is part of a project's identity for satellite verification.
+    # Omitting it from the API made a configured bbox indistinguishable from a
+    # missing one to every client and to anyone debugging from the outside.
+    latitude: Optional[float]
+    longitude: Optional[float]
+    bbox: Optional[List[float]]
     sanctioned_budget_cr: Optional[float]
     planned_start_date: Optional[datetime.date]
     planned_end_date: Optional[datetime.date]

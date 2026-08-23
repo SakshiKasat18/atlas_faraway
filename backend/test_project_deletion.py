@@ -2,18 +2,16 @@
 Project deletion must remove the project's whole canonical footprint.
 
 Atlas persists a lot per project — cycles, claims, evidence, verification,
-corroboration, findings, decisions, reports and journey events. If any of those
-survive a delete, recreating a project with the same id inherits another
-project's history, and the Journey — the product's central claim — starts
-lying.
+corroboration, findings, decisions, reports and journey events. If any of it
+survives a delete, recreating a project with the same id inherits another
+project's history and the Journey starts lying.
 
-The audit log is deliberately excluded: it is the tamper-evident record of who
-did what, including the deletion itself, and must outlive the project.
+The audit log is deliberately excluded: it records who did what, including the
+deletion itself, and must outlive the project.
 """
 
 from __future__ import annotations
 
-import datetime
 import io
 
 import pytest
@@ -28,7 +26,6 @@ client = TestClient(app)
 
 PROJECT_ID = "DELETE-LIFECYCLE"
 
-# Everything that is scoped to a project and must not survive it.
 PROJECT_SCOPED_MODELS = [
     models.DPRDocument,
     models.ProjectBaseline,
@@ -50,11 +47,11 @@ PROJECT_SCOPED_MODELS = [
 def clean_database():
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
-    db = SessionLocal()
+    session = SessionLocal()
     try:
-        seed_demo_users(db)
+        seed_demo_users(session)
     finally:
-        db.close()
+        session.close()
     yield
 
 
@@ -71,19 +68,17 @@ def _png() -> bytes:
 
 
 def _residue(project_id: str) -> dict[str, int]:
-    """Rows still referencing the project, per table."""
-    db = SessionLocal()
+    session = SessionLocal()
     try:
         return {
-            model.__tablename__: db.query(model).filter(model.project_id == project_id).count()
+            model.__tablename__: session.query(model).filter(model.project_id == project_id).count()
             for model in PROJECT_SCOPED_MODELS
         }
     finally:
-        db.close()
+        session.close()
 
 
 def _build_full_lifecycle() -> str:
-    """Drive the canonical workflow far enough to populate every table."""
     authority, contractor, inspector = _headers("AUTHORITY"), _headers("CONTRACTOR"), _headers("INSPECTOR")
 
     assert client.post("/api/v1/projects", json={
@@ -92,34 +87,31 @@ def _build_full_lifecycle() -> str:
         "planned_start_date": "2021-01-01",
     }, headers=authority).status_code == 200
 
-    # A baseline and cycle are seeded directly: this test is about deletion, not
-    # about re-running DPR extraction.
-    db = SessionLocal()
+    session = SessionLocal()
     try:
         dpr = models.DPRDocument(
             project_id=PROJECT_ID, file_name="d.pdf", file_path="/tmp/d.pdf",
             file_size_bytes=10, sha256_hash="d" * 64,
         )
-        db.add(dpr); db.flush()
+        session.add(dpr); session.flush()
         baseline = models.ProjectBaseline(
             project_id=PROJECT_ID, dpr_document_id=dpr.id, version_number=1, is_approved=True,
         )
-        db.add(baseline); db.flush()
-        db.add(models.Milestone(
+        session.add(baseline); session.flush()
+        session.add(models.Milestone(
             project_id=PROJECT_ID, baseline_id=baseline.id, sequence_order=1, name="M1",
         ))
-        db.add(models.ComplianceFinding(
+        session.add(models.ComplianceFinding(
             project_id=PROJECT_ID, dpr_document_id=dpr.id, rule_id="R-1",
             category="Test", status="PASS",
         ))
-        db.commit()
+        session.commit()
     finally:
-        db.close()
+        session.close()
 
-    cycle = client.post(f"/api/v1/projects/{PROJECT_ID}/assurance-cycles", json={
+    cycle_id = client.post(f"/api/v1/projects/{PROJECT_ID}/assurance-cycles", json={
         "period_start": "2026-08-01", "period_end": "2026-08-22", "baseline_progress_pct": 60.0,
-    }, headers=authority).json()
-    cycle_id = cycle["id"]
+    }, headers=authority).json()["id"]
 
     client.post(f"/api/v1/assurance-cycles/{cycle_id}/claims",
                 json={"claimed_progress_pct": 72.0}, headers=contractor)
@@ -142,11 +134,10 @@ def _build_full_lifecycle() -> str:
 
 
 def test_01_the_lifecycle_populates_every_project_scoped_table():
-    """Precondition: without data in each table, the deletion test proves nothing."""
+    """Without data in each table, the deletion assertions would be vacuous."""
     _build_full_lifecycle()
-    residue = _residue(PROJECT_ID)
-    empty = [table for table, count in residue.items() if count == 0]
-    assert not empty, f"the fixture failed to populate: {empty} — deletion coverage would be vacuous"
+    empty = [table for table, count in _residue(PROJECT_ID).items() if count == 0]
+    assert not empty, f"the fixture failed to populate: {empty}"
 
 
 def test_02_deleting_a_project_leaves_no_orphaned_records():
@@ -154,15 +145,14 @@ def test_02_deleting_a_project_leaves_no_orphaned_records():
     response = client.delete(f"/api/v1/projects/{PROJECT_ID}", headers=_headers("AUTHORITY"))
     assert response.status_code == 200, response.text
 
-    residue = _residue(PROJECT_ID)
-    leftovers = {table: count for table, count in residue.items() if count}
+    leftovers = {table: count for table, count in _residue(PROJECT_ID).items() if count}
     assert not leftovers, f"orphaned rows survived project deletion: {leftovers}"
 
-    db = SessionLocal()
+    session = SessionLocal()
     try:
-        assert db.query(models.Project).filter_by(id=PROJECT_ID).first() is None
+        assert session.query(models.Project).filter_by(id=PROJECT_ID).first() is None
     finally:
-        db.close()
+        session.close()
 
 
 def test_03_deleted_project_data_is_unreachable_through_the_api():
@@ -179,29 +169,21 @@ def test_03_deleted_project_data_is_unreachable_through_the_api():
 
 
 def test_04_recreating_the_same_id_starts_from_a_clean_slate():
-    """
-    The scenario that makes orphans dangerous: the same project id comes back
-    and silently adopts the previous project's assurance history.
-    """
     _build_full_lifecycle()
     client.delete(f"/api/v1/projects/{PROJECT_ID}", headers=_headers("AUTHORITY"))
 
     authority = _headers("AUTHORITY")
-    recreated = client.post("/api/v1/projects", json={
+    assert client.post("/api/v1/projects", json={
         "id": PROJECT_ID, "name": "Recreated", "client_authority": "Test Authority",
         "project_type": "road",
-    }, headers=authority)
-    assert recreated.status_code == 200, recreated.text
+    }, headers=authority).status_code == 200
 
-    residue = _residue(PROJECT_ID)
-    inherited = {table: count for table, count in residue.items()
+    inherited = {table: count for table, count in _residue(PROJECT_ID).items()
                  if count and table != "change_events"}
     assert not inherited, f"the recreated project inherited: {inherited}"
 
     journey = client.get(f"/api/v1/projects/{PROJECT_ID}/journey", headers=authority).json()
-    assert [event["event_type"] for event in journey] == ["PROJECT_CREATED"], (
-        f"a recreated project must start with only its own creation event, got {journey}"
-    )
+    assert [event["event_type"] for event in journey] == ["PROJECT_CREATED"], journey
     assert client.get(f"/api/v1/projects/{PROJECT_ID}/assurance-cycles",
                       headers=authority).json() == []
 
@@ -209,15 +191,15 @@ def test_04_recreating_the_same_id_starts_from_a_clean_slate():
 def test_05_deletion_requires_authority():
     _build_full_lifecycle()
     for role in ("CONTRACTOR", "INSPECTOR"):
-        response = client.delete(f"/api/v1/projects/{PROJECT_ID}", headers=_headers(role))
-        assert response.status_code == 403, f"{role} was allowed to delete a project"
+        assert client.delete(f"/api/v1/projects/{PROJECT_ID}",
+                             headers=_headers(role)).status_code == 403, role
     assert client.delete(f"/api/v1/projects/{PROJECT_ID}").status_code == 401
 
-    db = SessionLocal()
+    session = SessionLocal()
     try:
-        assert db.query(models.Project).filter_by(id=PROJECT_ID).first() is not None
+        assert session.query(models.Project).filter_by(id=PROJECT_ID).first() is not None
     finally:
-        db.close()
+        session.close()
 
 
 def test_06_deleting_an_unknown_project_is_a_404():
@@ -226,22 +208,19 @@ def test_06_deleting_an_unknown_project_is_a_404():
 
 
 def test_07_the_audit_trail_survives_the_project():
-    """
-    Deliberate asymmetry: project memory (the Journey) goes with the project,
-    but the tamper-evident audit record of who deleted it must remain.
-    """
+    """Project memory goes with the project; the record of who deleted it does not."""
     _build_full_lifecycle()
     client.delete(f"/api/v1/projects/{PROJECT_ID}", headers=_headers("AUTHORITY"))
 
-    db = SessionLocal()
+    session = SessionLocal()
     try:
-        entries = db.query(models.AuditLog).filter(
+        entries = session.query(models.AuditLog).filter(
             models.AuditLog.object_id == PROJECT_ID,
             models.AuditLog.action == "PROJECT_DELETED",
         ).all()
         assert entries, "the deletion itself was not recorded in the audit log"
     finally:
-        db.close()
+        session.close()
 
 
 def test_08_deleting_one_project_does_not_touch_another():
@@ -255,5 +234,4 @@ def test_08_deleting_one_project_does_not_touch_another():
     client.delete(f"/api/v1/projects/{PROJECT_ID}", headers=authority)
 
     assert client.get("/api/v1/projects/BYSTANDER", headers=authority).status_code == 200
-    journey = client.get("/api/v1/projects/BYSTANDER/journey", headers=authority).json()
-    assert len(journey) == 1
+    assert len(client.get("/api/v1/projects/BYSTANDER/journey", headers=authority).json()) == 1
