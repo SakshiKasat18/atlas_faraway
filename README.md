@@ -349,7 +349,8 @@ ATLAS  ──►  ANALYZE  ──►  COMPARE  ──►  SURFACE  ──►  EX
 ```
 
 ### Authority Actions
-- **`APPROVE`**: Confirm claim and authorize disbursement.
+- **`CONFIRM_CONCERN`**: Formally confirm flagged variance/discrepancy concern and log finding action.
+- **`APPROVE`**: Confirm claim and authorize baseline or disbursement.
 - **`REQUEST_REINVESTIGATION`**: Flag contradictory evidence and dispatch field inspectors.
 - **`REQUEST_EVIDENCE`**: Pause cycle pending additional documentation.
 - **`OVERRIDE`**: Exercise administrative discretion with mandatory written audit rationale.
@@ -449,64 +450,38 @@ Atlas includes a synthetic, end-to-end demonstration dataset based on the **Chen
 
 ```mermaid
 flowchart TD
-    subgraph UI ["Frontend (Next.js / TypeScript / React)"]
-        DASH ["Atlas Dashboard"]
-        EXEC ["Execution Workspace"]
-        JOURNEY ["Project Journey Timeline"]
+    subgraph UI ["Frontend UI - Next.js and TypeScript"]
+        DASH["Atlas Dashboard"]
+        EXEC["Execution Workspace"]
+        JOURNEY["Project Journey Timeline"]
     end
 
-    subgraph API ["Canonical API Layer (/api/v1)"]
-        DPR_EP ["/projects/{id}/dprs"]
-        CYCLE_EP ["/assurance-cycles"]
-        SAT_EP ["/evidence/satellite"]
-        DEC_EP ["/decisions"]
+    subgraph API ["Canonical API Layer - api/v1"]
+        DPR_EP["/projects/{id}/dprs"]
+        CYCLE_EP["/assurance-cycles"]
+        SAT_EP["/evidence/satellite"]
+        DEC_EP["/decisions"]
     end
 
-    subgraph ENGINE ["Assurance & Intelligence Engines"]
-        DPR_ENG ["DPR Extraction & Classification Engine"]
-        VERIF_ENG ["Verification & Corroboration Engine"]
-        SAT_ENG ["Sentinel-2 STAC Earth Observation Adapter"]
-        CV_ENG ["YOLOv8 PPE Vision & Forensics"]
-        REPORT_ENG ["Assurance Report Generator"]
+    subgraph ENGINE ["Assurance and Intelligence Engines"]
+        DPR_ENG["DPR Extraction and Classification Engine"]
+        VERIF_ENG["Verification and Corroboration Engine"]
+        SAT_ENG["Sentinel-2 STAC Earth Observation Adapter"]
+        CV_ENG["YOLOv8 PPE Vision and Forensics"]
+        REPORT_ENG["Assurance Report Generator"]
     end
 
-    subgraph DB ["SQL Persistence Layer (SQLAlchemy ORM)"]
-        PROJ_TBL [("Project / Baseline / Milestone")]
-        CYCLE_TBL [("Assurance Cycle / Claim")]
-        EVID_TBL [("Evidence Artifacts / Hashes")]
-        EVENT_TBL [("ChangeEvent (Project Journey)")]
+    subgraph DB ["SQL Persistence Layer - SQLAlchemy ORM"]
+        PROJ_TBL[("Project / Baseline / Milestone")]
+        CYCLE_TBL[("Assurance Cycle / Claim")]
+        EVID_TBL[("Evidence Artifacts / Hashes")]
+        EVENT_TBL[("ChangeEvent - Project Journey")]
     end
 
     UI --> API
     API --> ENGINE
     ENGINE --> DB
     DB --> JOURNEY
-```
-
-```text
-                          ATLAS WEB APP
-                   (Next.js / TypeScript / React)
-                                │
-                                ▼
-                       CANONICAL API LAYER
-                            (/api/v1)
-                                │
-       ┌────────────────────────┼────────────────────────┐
-       ↓                        ↓                        ↓
-  PROJECT & DPR             ASSURANCE                 PROJECT
-  INTELLIGENCE              WORKFLOW                  JOURNEY
- (dpr_engine.py)       (assurance_router.py)    (change_events.py)
-       │                        │                        │
-       └────────────────────────┼────────────────────────┘
-                                ↓
-                      SQL PERSISTENCE LAYER
-                         (SQLAlchemy ORM)
-                                │
-       ┌────────────────────────┼────────────────────────┐
-       ↓                        ↓                        ↓
-DOCUMENT/FORENSIC            SATELLITE                 REPORT
-    EVIDENCES                 ENGINE                  GENERATOR
-(forensics/ppe.py)         (satellite.py)       (report_generator.py)
 ```
 
 ### Core SQL Domain Entities
